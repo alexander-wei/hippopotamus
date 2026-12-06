@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	util "hippopotamus"
+	"hippopotamus/users"
 	"net"
 	"net/http"
 	"os"
@@ -40,6 +41,9 @@ func NewPoller(controller Controller, session util.Session) *Poller {
 	app.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "OK")
 	}) //}
+
+	userC := users.Controller{Session: session}
+	app.GET("/totp", userC.NewUser)
 	server := &http.Server{Handler: app}
 	return &Poller{Attempts: 0, App: app, Server: server, Session: session}
 }
