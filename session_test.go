@@ -1,6 +1,8 @@
 package util
 
 import (
+	"hippopotamus/internal"
+	"hippopotamus/quarantine"
 	"log/slog"
 	"os"
 	"testing"
@@ -9,37 +11,6 @@ import (
 	"gorm.io/gorm"
 )
 
-var SessionInstance FakeSession
-
-type FakeSession struct {
-	Session
-
-	replaceCallCount int
-}
-
-func (fakeSession *FakeSession) Run() {
-	fakeSession.Session.Run()
-}
-
-func (fakeSession *FakeSession) Replace() {
-	fakeSession.replaceCallCount++
-}
-
-//func TestSession_Run(t *testing.T) {
-//	session := FakeSession{
-//		CliArgs:     []string{},
-//		Command:     "test-command",
-//		CommandArgs: []string{},
-//		Logger: slog.New(
-//			slog.NewTextHandler(
-//				os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug},
-//			),
-//		),
-//	}
-//	RunSession(&session)
-//	assert.Equal(t, 1, session.replaceCallCount)
-//}
-
 func TestMain(m *testing.M) {
 	logger := slog.New(
 		slog.NewTextHandler(
@@ -47,9 +18,9 @@ func TestMain(m *testing.M) {
 		),
 	)
 
-	SessionInstance = FakeSession{
-		CliArgs:     []string{},
-		Command:     "test-command",
+	SessionInstance := Session{
+		CliArgs:     []string{"command"},
+		Command0:    "command",
 		CommandArgs: []string{},
 		Logger: slog.New(
 			slog.NewTextHandler(
@@ -67,11 +38,16 @@ func TestMain(m *testing.M) {
 	}
 
 	if err := SessionInstance.Db.AutoMigrate(
-		&MatchModel{},
-		&QuarantineModel{}); err != nil {
+		&quarantine.MatchModel{},
+		&quarantine.SessionModel{},
+		&quarantine.QuarantineModel{},
+	); err != nil {
 		logger.Error("Could not migrate database")
 		panic(err)
 	}
+
+	SessionInstance.Db.Create(&quarantine.SessionModel{Uuid: "uuid", Command: SessionInstance.Command})
+	internal.Db = SessionInstance.Db
 
 	m.Run()
 }
