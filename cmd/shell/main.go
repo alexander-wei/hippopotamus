@@ -3,13 +3,17 @@ package main
 import (
 	"fmt"
 	"hippopotamus"
+	"hippopotamus/internal"
+	"hippopotamus/internal/controllers"
 	"hippopotamus/quarantine"
 	"log/slog"
 	"os"
 	"os/exec"
 	"slices"
 	"syscall"
+	"time"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -62,10 +66,23 @@ func main() {
 	// ...
 
 	quarantineRepository := quarantine.QuarantineRepository{Db: db}
-	poller := quarantine.Poller{Attempts: 0}
+	poller := quarantine.Poller{Attempts: 0, Db: db}
 
-	for poller.CheckForAuthorization(session.Command, []quarantine.MatchModel{}, 3) {
+	quarantiner := internal.NewQuarantiner(gin.Default(),
+		&controllers.MatchController{Db: db})
+
+	go func() {
+		if err := quarantiner.Server.ListenAndServe(); err != nil {
+			panic(err)
+		}
+	}()
+
+	for poller.CheckForAuthorization(sessionModel, []quarantine.MatchModel{
+		quarantine.MatchModel{Pattern: ".*"},
+	}, 12) {
+		logger.Info("Waiting for quarantiner to finish")
 		// if it is good then break
+		time.Sleep(5 * time.Second)
 	}
 	// if it is not good then exit
 	if len(quarantineRepository.LookupSession(sessionModel.Uuid)) > 0 {

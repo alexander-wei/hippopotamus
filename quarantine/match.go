@@ -13,7 +13,7 @@ type MatchModel struct {
 	gorm.Model
 	//Tags    []Tag
 	common.Tags
-	Pattern string
+	Pattern string `json:"pattern"`
 }
 
 func (this MatchModel) Match(content string) bool {

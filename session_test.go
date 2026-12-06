@@ -51,3 +51,5 @@ func TestMain(m *testing.M) {
 
 	m.Run()
 }
+
+func TestSessionUoWCreatesQuarantine(t *testing.T) {}
