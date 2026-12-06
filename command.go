@@ -1,4 +1,4 @@
-package quarantine
+package util
 
 import (
 	"fmt"

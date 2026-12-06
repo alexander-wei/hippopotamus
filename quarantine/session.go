@@ -2,6 +2,7 @@
 package quarantine
 
 import (
+	"hippopotamus"
 	"uuid"
 
 	"gorm.io/gorm"
@@ -9,11 +10,11 @@ import (
 
 type SessionModel struct {
 	gorm.Model
-	Uuid    string
-	Command `embedding:"json"`
+	Uuid         string `uri:"uuid" binding:"required,uuid"`
+	util.Command `embedding:"json"`
 }
 
-func NewSessionUoW(db *gorm.DB, command Command) *SessionModel {
+func NewSessionUoW(db *gorm.DB, command util.Command) *SessionModel {
 	session := &SessionModel{
 		Uuid:    uuid.New().String(),
 		Command: command,
@@ -22,7 +23,7 @@ func NewSessionUoW(db *gorm.DB, command Command) *SessionModel {
 
 	var matchCandidates []MatchModel
 	db.Find(&matchCandidates)
-	matches := make([]Matchable, 0, len(matchCandidates))
+	matches := make([]util.Matchable, 0, len(matchCandidates))
 	for _, match := range matchCandidates {
 		matches = append(matches, match)
 	}

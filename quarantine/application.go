@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	util "hippopotamus"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -31,11 +33,21 @@ func (this *Poller) CheckForAuthorization(
 	return len(quarantines) > 0 && this.Attempts < maxAttempts
 }
 
-func (this *Poller) Authorizes(command Command) {}
+func (this *Poller) Authorizes(command util.Command) {}
 
 func (this *Poller) Main(server *http.Server, logger *slog.Logger, sessionModel *SessionModel) error {
 	go func() {
-		if err := server.ListenAndServe(); err != nil {
+		p := 8080
+		var err error
+		var ln net.Listener
+
+		for err != nil || ln == nil {
+			logger.Info(fmt.Sprintf("Attempting to listen on port %d", p))
+			ln, err = net.Listen("tcp", fmt.Sprintf(":%d", p))
+			p += 1
+		}
+		server.Addr = ln.Addr().String()
+		if err := server.Serve(ln); err != nil {
 			logger.Info(fmt.Sprintf("%#v", err))
 		}
 	}()
@@ -60,6 +72,8 @@ func (this *Poller) Main(server *http.Server, logger *slog.Logger, sessionModel 
 	//
 	for ctx.Err() == nil && this.CheckForAuthorization(sessionModel, 12) {
 		logger.Info("Waiting for quarantiner to finish")
+		logger.Info(fmt.Sprintf("Session management %s/sessions/%s", util.FriendlyURL(server.Addr), sessionModel.Uuid))
+		logger.Info(fmt.Sprintf("Session allow %s/sessions/%s/allow", util.FriendlyURL(server.Addr), sessionModel.Uuid))
 		// if it is good then break
 		select {
 		case <-ctx.Done():

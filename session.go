@@ -1,7 +1,6 @@
 package util
 
 import (
-	"hippopotamus/quarantine"
 	"log/slog"
 
 	"gorm.io/gorm"
@@ -9,7 +8,7 @@ import (
 
 type Session struct {
 	CliArgs []string
-	quarantine.Command
+	Command
 
 	Logger    *slog.Logger
 	Db        *gorm.DB

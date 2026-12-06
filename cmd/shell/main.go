@@ -69,7 +69,9 @@ func main() {
 	poller := quarantine.Poller{Attempts: 0, Db: db}
 
 	quarantiner := internal.NewQuarantiner(gin.Default(),
-		&controllers.MatchController{Db: db})
+		&controllers.MatchController{Db: db},
+		&quarantine.Controller{Db: db},
+	)
 
 	if err := poller.Main(quarantiner.Server, logger, sessionModel); err != nil {
 		logger.Info("Interrupted polling routine")
