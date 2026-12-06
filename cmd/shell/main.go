@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"hippopotamus"
 	"hippopotamus/internal"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"syscall"
 	"time"
@@ -19,6 +21,8 @@ import (
 )
 
 func main() {
+	defer func() { os.Exit(1) }()
+
 	logger := slog.New(
 		slog.NewTextHandler(
 			os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug},
@@ -37,8 +41,7 @@ func main() {
 			return db
 		}
 		//logger.Error("Could not open database with ", dbOptions.ToString())
-		os.Exit(1)
-		return nil
+		panic("failed to connect database")
 	}()
 
 	if err := db.AutoMigrate(
@@ -73,31 +76,57 @@ func main() {
 
 	go func() {
 		if err := quarantiner.Server.ListenAndServe(); err != nil {
-			panic(err)
+			logger.Info(fmt.Sprintf("%#v", err))
+		}
+	}()
+	defer func() {
+		// shutdown server
+		ctx, cancelfct := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancelfct()
+		logger.Info("Shutting down...")
+		if err := quarantiner.Server.Shutdown(ctx); err != nil {
+			logger.Info(fmt.Sprintf("%#v", err))
 		}
 	}()
 
-	for poller.CheckForAuthorization(sessionModel, []quarantine.MatchModel{
-		quarantine.MatchModel{Pattern: ".*"},
-	}, 12) {
+	// poll loop
+	//
+	//
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	//
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	//
+PollLoop:
+	for ctx.Err() == nil && poller.CheckForAuthorization(sessionModel, 12) {
 		logger.Info("Waiting for quarantiner to finish")
 		// if it is good then break
-		time.Sleep(5 * time.Second)
+		select {
+		case <-ctx.Done():
+			break PollLoop
+		case <-ticker.C:
+			// Continue
+		}
 	}
+	//
+	logger.Info(fmt.Sprintf("%#v", session))
+	//
+	logger.Info(fmt.Sprintf("%#v", session))
+
 	// if it is not good then exit
 	if len(quarantineRepository.LookupSession(sessionModel.Uuid)) > 0 {
-		logger.Info("Found quarantine session")
-		os.Exit(0)
+		logger.Info("Session is still quarantined. Exiting now.")
+		return
 	}
-	logger.Info(fmt.Sprintf("%#v", session))
+
 	// replace this process
 	if err := syscall.Exec(func() string {
 		if path, err := exec.LookPath(session.Command0); err == nil {
 			return path
 		}
-		logger.Error("Cannot find executable", session.Command0)
-		os.Exit(1)
-		return ""
+		logger.Error(fmt.Sprintf("Cannot find executable %s", session.Command0))
+		panic("Cannot find executable " + session.Command0)
 	}(), slices.Concat([]string{session.Command0}, session.CommandArgs), os.Environ()); err != nil {
 		panic(err)
 	}
