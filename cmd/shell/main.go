@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"hippopotamus"
 	"hippopotamus/internal"
@@ -10,10 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"os/signal"
 	"slices"
 	"syscall"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
@@ -74,43 +71,10 @@ func main() {
 	quarantiner := internal.NewQuarantiner(gin.Default(),
 		&controllers.MatchController{Db: db})
 
-	go func() {
-		if err := quarantiner.Server.ListenAndServe(); err != nil {
-			logger.Info(fmt.Sprintf("%#v", err))
-		}
-	}()
-	defer func() {
-		// shutdown server
-		ctx, cancelfct := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancelfct()
-		logger.Info("Shutting down...")
-		if err := quarantiner.Server.Shutdown(ctx); err != nil {
-			logger.Info(fmt.Sprintf("%#v", err))
-		}
-	}()
-
-	// poll loop
-	//
-	//
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	//
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	//
-PollLoop:
-	for ctx.Err() == nil && poller.CheckForAuthorization(sessionModel, 12) {
-		logger.Info("Waiting for quarantiner to finish")
-		// if it is good then break
-		select {
-		case <-ctx.Done():
-			break PollLoop
-		case <-ticker.C:
-			// Continue
-		}
+	if err := poller.Main(quarantiner.Server, logger, sessionModel); err != nil {
+		logger.Info("Interrupted polling routine")
+		return
 	}
-	//
-	logger.Info(fmt.Sprintf("%#v", session))
 	//
 	logger.Info(fmt.Sprintf("%#v", session))
 

@@ -4,9 +4,10 @@ package quarantine
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"hippopotamus/internal"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -32,9 +33,9 @@ func (this *Poller) CheckForAuthorization(
 
 func (this *Poller) Authorizes(command Command) {}
 
-func (this *Poller) Main(quarantiner internal.Quarantiner, logger slog.Logger, sessionModel *SessionModel) {
+func (this *Poller) Main(server *http.Server, logger *slog.Logger, sessionModel *SessionModel) error {
 	go func() {
-		if err := quarantiner.Server.ListenAndServe(); err != nil {
+		if err := server.ListenAndServe(); err != nil {
 			logger.Info(fmt.Sprintf("%#v", err))
 		}
 	}()
@@ -43,7 +44,7 @@ func (this *Poller) Main(quarantiner internal.Quarantiner, logger slog.Logger, s
 		ctx, cancelfct := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancelfct()
 		logger.Info("Shutting down...")
-		if err := quarantiner.Server.Shutdown(ctx); err != nil {
+		if err := server.Shutdown(ctx); err != nil {
 			logger.Info(fmt.Sprintf("%#v", err))
 		}
 	}()
@@ -57,15 +58,15 @@ func (this *Poller) Main(quarantiner internal.Quarantiner, logger slog.Logger, s
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	//
-PollLoop:
 	for ctx.Err() == nil && this.CheckForAuthorization(sessionModel, 12) {
 		logger.Info("Waiting for quarantiner to finish")
 		// if it is good then break
 		select {
 		case <-ctx.Done():
-			break PollLoop
+			return errors.New("interrupted")
 		case <-ticker.C:
 			// Continue
 		}
 	}
+	return nil
 }
