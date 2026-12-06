@@ -1,14 +1,14 @@
 package quarantine
 
 import (
+	util "hippopotamus"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 type Controller struct {
-	Db *gorm.DB
+	util.Session
 }
 
 func (this *Controller) GetQuarantines(c *gin.Context) {
@@ -58,4 +58,23 @@ func (this *Controller) AllowSession(c *gin.Context) {
 	this.Db.Delete(quarantine)
 
 	c.JSON(http.StatusOK, session)
+}
+
+func (this *Controller) CreateMatch(c *gin.Context) {
+	match := new(MatchModel)
+
+	func() {
+		if err := c.ShouldBindJSON(match); err != nil {
+			panic(err)
+		}
+	}()
+	this.Db.Create(match)
+
+	c.String(http.StatusOK, "OK")
+}
+
+func (this *Controller) GetMatches(c *gin.Context) {
+	var matches []MatchModel
+	this.Db.Find(&matches)
+	c.JSON(http.StatusOK, matches)
 }

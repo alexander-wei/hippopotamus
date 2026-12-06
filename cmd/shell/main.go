@@ -2,9 +2,7 @@ package main
 
 import (
 	"fmt"
-	"hippopotamus"
-	"hippopotamus/internal"
-	"hippopotamus/internal/controllers"
+	util "hippopotamus"
 	"hippopotamus/quarantine"
 	"log/slog"
 	"os"
@@ -12,7 +10,6 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -25,7 +22,6 @@ func main() {
 			os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug},
 		),
 	)
-
 	dbOptions := util.DatabaseOptions{DbPath: func() string {
 		if val, found := os.LookupEnv("SQLITE_DB_PATH"); found {
 			return val
@@ -41,39 +37,25 @@ func main() {
 		panic("failed to connect database")
 	}()
 
-	if err := db.AutoMigrate(
-		&quarantine.MatchModel{},
-		&quarantine.SessionModel{},
-		&quarantine.QuarantineModel{},
-	); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}); err != nil {
 		logger.Error("Could not migrate database")
 		panic(err)
 	}
 
-	// fixme
-	//
-	// what is going on here with session and sessionmodel
-	session := util.Session{
-		CliArgs:     os.Args,
-		Command0:    os.Args[1],
-		CommandArgs: os.Args[2:],
-		Logger:      logger,
-		Db:          db,
-		AddtlData:   dbOptions.ToString(),
-	}
-	sessionModel := quarantine.NewSessionUoW(db, session.Command)
+	session := util.Session{Db: db, Logger: logger}
+	command := util.Command{Command0: os.Args[1], CommandArgs: os.Args[2:]}
+
+	sessionModel := quarantine.NewSessionUoW(&session, command)
 	//
 	// ...
 
-	quarantineRepository := quarantine.QuarantineRepository{Db: db}
-	poller := quarantine.Poller{Attempts: 0, Db: db}
+	quarantineRepository := quarantine.QuarantineRepository{Db: session.Db}
 
-	quarantiner := internal.NewQuarantiner(gin.Default(),
-		&controllers.MatchController{Db: db},
-		&quarantine.Controller{Db: db},
-	)
-
-	if err := poller.Main(quarantiner.Server, logger, sessionModel); err != nil {
+	poller := quarantine.NewPoller(quarantine.Controller{Session: session}, session)
+	//
+	//
+	//
+	if err := poller.Main(sessionModel); err != nil {
 		logger.Info("Interrupted polling routine")
 		return
 	}
@@ -88,12 +70,12 @@ func main() {
 
 	// replace this process
 	if err := syscall.Exec(func() string {
-		if path, err := exec.LookPath(session.Command0); err == nil {
+		if path, err := exec.LookPath(command.Command0); err == nil {
 			return path
 		}
-		logger.Error(fmt.Sprintf("Cannot find executable %s", session.Command0))
-		panic("Cannot find executable " + session.Command0)
-	}(), slices.Concat([]string{session.Command0}, session.CommandArgs), os.Environ()); err != nil {
+		logger.Error(fmt.Sprintf("Cannot find executable %s", command.Command0))
+		panic("Cannot find executable " + command.Command0)
+	}(), slices.Concat([]string{command.Command0}, command.CommandArgs), os.Environ()); err != nil {
 		panic(err)
 	}
 

@@ -46,8 +46,8 @@ func TestMain(m *testing.M) {
 	})
 
 	//Db.Create(&SessionModel{Uuid: "uuid", Command: Command{Command0: "", CommandArgs: []string{}}})
-	Session = *NewSessionUoW(Db, util.Command{Command0: "content", CommandArgs: []string{}})
-	AnotherSession = *NewSessionUoW(Db, util.Command{Command0: "content ", CommandArgs: []string{}})
+	Session = *NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content", CommandArgs: []string{}})
+	AnotherSession = *NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content ", CommandArgs: []string{}})
 
 	m.Run()
 }

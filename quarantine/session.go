@@ -14,15 +14,15 @@ type SessionModel struct {
 	util.Command `embedding:"json"`
 }
 
-func NewSessionUoW(db *gorm.DB, command util.Command) *SessionModel {
-	session := &SessionModel{
+func NewSessionUoW(session *util.Session, command util.Command) *SessionModel {
+	record := &SessionModel{
 		Uuid:    uuid.New().String(),
 		Command: command,
 	}
-	db.Create(session)
+	session.Db.Create(record)
 
 	var matchCandidates []MatchModel
-	db.Find(&matchCandidates)
+	session.Db.Find(&matchCandidates)
 	matches := make([]util.Matchable, 0, len(matchCandidates))
 	for _, match := range matchCandidates {
 		matches = append(matches, match)
@@ -31,10 +31,10 @@ func NewSessionUoW(db *gorm.DB, command util.Command) *SessionModel {
 	matched := command.Matches(matches)
 
 	if len(matched) > 0 {
-		db.Create(&QuarantineModel{
+		session.Db.Create(&QuarantineModel{
 			Match:     []MatchModel{}, // TODO
-			SessionID: session.ID,
+			SessionID: record.ID,
 		})
 	}
-	return session
+	return record
 }

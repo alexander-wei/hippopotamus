@@ -7,10 +7,6 @@ import (
 )
 
 type Session struct {
-	CliArgs []string
-	Command
-
-	Logger    *slog.Logger
-	Db        *gorm.DB
-	AddtlData string
+	Db     *gorm.DB
+	Logger *slog.Logger
 }

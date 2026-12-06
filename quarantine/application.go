@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	util "hippopotamus"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -15,12 +14,34 @@ import (
 	"syscall"
 	"time"
 
-	"gorm.io/gorm"
+	"github.com/gin-gonic/gin"
 )
 
 type Poller struct {
 	Attempts int
-	Db       *gorm.DB
+	App      *gin.Engine
+	Server   *http.Server
+
+	util.Session
+}
+
+func NewPoller(controller Controller, session util.Session) *Poller {
+
+	app := gin.Default()
+	app.POST("/matches", controller.CreateMatch)
+	app.GET("/matches", controller.GetMatches)
+
+	app.GET("/quarantines/:id", controller.GetQuarantine)
+	app.GET("/quarantines", controller.GetQuarantines)
+
+	app.GET("/sessions/:uuid", controller.GetSession)
+	app.GET("/sessions/:uuid/allow", controller.AllowSession)
+
+	app.GET("/health", func(c *gin.Context) {
+		c.String(http.StatusOK, "OK")
+	}) //}
+	server := &http.Server{Handler: app}
+	return &Poller{Attempts: 0, App: app, Server: server, Session: session}
 }
 
 func (this *Poller) CheckForAuthorization(
@@ -35,29 +56,29 @@ func (this *Poller) CheckForAuthorization(
 
 func (this *Poller) Authorizes(command util.Command) {}
 
-func (this *Poller) Main(server *http.Server, logger *slog.Logger, sessionModel *SessionModel) error {
+func (this *Poller) Main(sessionModel *SessionModel) error {
 	go func() {
 		p := 8080
 		var err error
 		var ln net.Listener
 
 		for err != nil || ln == nil {
-			logger.Info(fmt.Sprintf("Attempting to listen on port %d", p))
+			this.Logger.Info(fmt.Sprintf("Attempting to listen on port %d", p))
 			ln, err = net.Listen("tcp", fmt.Sprintf(":%d", p))
 			p += 1
 		}
-		server.Addr = ln.Addr().String()
-		if err := server.Serve(ln); err != nil {
-			logger.Info(fmt.Sprintf("%#v", err))
+		this.Server.Addr = ln.Addr().String()
+		if err := this.Server.Serve(ln); err != nil {
+			this.Logger.Info(fmt.Sprintf("%#v", err))
 		}
 	}()
 	defer func() {
 		// shutdown server
 		ctx, cancelfct := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancelfct()
-		logger.Info("Shutting down...")
-		if err := server.Shutdown(ctx); err != nil {
-			logger.Info(fmt.Sprintf("%#v", err))
+		this.Logger.Info("Shutting down...")
+		if err := this.Server.Shutdown(ctx); err != nil {
+			this.Logger.Info(fmt.Sprintf("%#v", err))
 		}
 	}()
 
@@ -71,9 +92,9 @@ func (this *Poller) Main(server *http.Server, logger *slog.Logger, sessionModel 
 	defer ticker.Stop()
 	//
 	for ctx.Err() == nil && this.CheckForAuthorization(sessionModel, 12) {
-		logger.Info("Waiting for quarantiner to finish")
-		logger.Info(fmt.Sprintf("Session management %s/sessions/%s", util.FriendlyURL(server.Addr), sessionModel.Uuid))
-		logger.Info(fmt.Sprintf("Session allow %s/sessions/%s/allow", util.FriendlyURL(server.Addr), sessionModel.Uuid))
+		this.Logger.Info("Waiting for quarantiner to finish")
+		this.Logger.Info(fmt.Sprintf("Session management %s/sessions/%s", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))
+		this.Logger.Info(fmt.Sprintf("Session allow %s/sessions/%s/allow", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))
 		// if it is good then break
 		select {
 		case <-ctx.Done():
