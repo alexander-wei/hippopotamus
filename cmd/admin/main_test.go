@@ -39,7 +39,7 @@ func newTestAdminRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
 
 	gin.SetMode(gin.TestMode)
 	session := util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	application := quarantine.NewApplicationRouter(session)
+	application := newAdminApplicationRouter(session)
 	return (&adminServer{application: application}).router(), db
 }
 

@@ -32,7 +32,7 @@ func NewPoller(controller Controller, session util.Session) *Poller {
 	return &Poller{Attempts: 0, App: app, Server: server, Session: session}
 }
 
-// NewApplicationRouter returns the complete application API router without
+// NewApplicationRouter returns the quarantine application router without
 // starting a listener. It can be embedded in processes that own their server.
 func NewApplicationRouter(session util.Session) *gin.Engine {
 	return newApplicationRouter(Controller{Session: session}, session)
@@ -55,10 +55,6 @@ func newApplicationRouter(controller Controller, session util.Session) *gin.Engi
 	}) //}
 
 	userC := users.Controller{Session: session}
-	app.POST("/users", userC.NewUser)
-	app.POST("/users/:name/totp/verify", userC.VerifyTOTP)
-	// Keep the original enrollment path available for existing clients.
-	app.POST("/totp", userC.NewUser)
 	app.GET("/secure", users.TotpMiddleware(session.Db), userC.SecureRoute)
 
 	return app
