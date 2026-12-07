@@ -16,12 +16,10 @@ import (
 	"hippopotamus/users"
 
 	"github.com/pquerna/otp/totp"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 func TestUserRoutesProvisionAndVerifyTOTP(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "users.db")), &gorm.Config{})
+	db, err := openTestDB(filepath.Join(t.TempDir(), "users.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
