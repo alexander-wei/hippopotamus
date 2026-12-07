@@ -210,6 +210,68 @@ func TestOpenDatabasePreservesEnrolledUserAcrossReopen(t *testing.T) {
 	}
 }
 
+func TestEnrollmentURLUsesActualAddressAndLoopbackForWildcards(t *testing.T) {
+	tests := []struct {
+		name string
+		addr *net.TCPAddr
+		want string
+	}{
+		{
+			name: "loopback",
+			addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8081},
+			want: "http://127.0.0.1:8081/",
+		},
+		{
+			name: "IPv4 wildcard",
+			addr: &net.TCPAddr{IP: net.ParseIP("0.0.0.0"), Port: 8081},
+			want: "http://localhost:8081/",
+		},
+		{
+			name: "empty host",
+			addr: &net.TCPAddr{Port: 8081},
+			want: "http://localhost:8081/",
+		},
+		{
+			name: "IPv6 wildcard",
+			addr: &net.TCPAddr{IP: net.ParseIP("::"), Port: 8081},
+			want: "http://localhost:8081/",
+		},
+		{
+			name: "IPv6 loopback",
+			addr: &net.TCPAddr{IP: net.ParseIP("::1"), Port: 8081},
+			want: "http://[::1]:8081/",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := enrollmentURL(tt.addr); got != tt.want {
+				t.Errorf("enrollmentURL(%s) = %q, want %q", tt.addr, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAdminStartupLogIncludesListenerAndEnrollmentURL(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	var output bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&output, nil))
+	logAdminStartup(logger, listener.Addr())
+
+	address := listener.Addr().String()
+	if !strings.Contains(output.String(), "admin server is running") || !strings.Contains(output.String(), "address="+address) {
+		t.Fatalf("startup log = %q; want running message and address %q", output.String(), address)
+	}
+	wantURL := "enrollment_url=" + enrollmentURL(listener.Addr())
+	if !strings.Contains(output.String(), wantURL) {
+		t.Errorf("startup log = %q; want enrollment URL %q", output.String(), wantURL)
+	}
+}
+
 func TestOpenDatabaseMigratesApplicationModels(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "migrated.db"))
 	if err != nil {
