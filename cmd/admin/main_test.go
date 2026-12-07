@@ -2,213 +2,224 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image/png"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	util "hippopotamus"
+	"hippopotamus/quarantine"
+	"hippopotamus/users"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pquerna/otp/totp"
+	"gorm.io/gorm"
 )
 
-const testSecret = "JBSWY3DPEHPK3PXP"
-
-func TestAdminRouterServesHTML(t *testing.T) {
-	router := (&adminServer{}).router()
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
-	if response.Code != http.StatusOK {
-		t.Fatalf("GET / status = %d, want %d", response.Code, http.StatusOK)
-	}
-	if got := response.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/html") {
-		t.Fatalf("content type = %q, want HTML", got)
-	}
-	if response.Body.Len() == 0 {
-		t.Fatal("GET / returned an empty page")
-	}
-	if got := response.Header().Get("Cache-Control"); got != "no-store" {
-		t.Fatalf("Cache-Control = %q, want no-store", got)
-	}
-}
-
-func TestAdminEnrollmentFlowUsesApplicationAPI(t *testing.T) {
-	var created, verified bool
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/users":
-			created = true
-			if r.Method != http.MethodPost {
-				t.Errorf("create method = %s, want POST", r.Method)
-			}
-			var request map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Errorf("decode create request: %v", err)
-			}
-			if request["name"] != "alice" {
-				t.Errorf("create name = %q, want alice", request["name"])
-			}
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(setupResponse{
-				Name: "alice", Secret: testSecret, OTPAuthURL: "otpauth://totp/hippo:alice?secret=" + testSecret,
-			})
-		case "/v1/users/alice/totp/verify":
-			verified = true
-			if r.Method != http.MethodPost {
-				t.Errorf("verify method = %s, want POST", r.Method)
-			}
-			var request map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Errorf("decode verify request: %v", err)
-			}
-			if request["code"] != "123456" {
-				t.Errorf("verify code = %q, want 123456", request["code"])
-			}
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{"name": "alice", "enrolled": true})
-		default:
-			t.Errorf("unexpected API path: %s", r.URL.Path)
-			http.NotFound(w, r)
-		}
-	}))
-	defer api.Close()
-
-	base, err := parseAPIBase(api.URL + "/v1")
+func newTestAdminRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
+	t.Helper()
+	db, err := openDatabase(filepath.Join(t.TempDir(), "application.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
 	gin.SetMode(gin.TestMode)
-	router := (&adminServer{apiBase: base, client: api.Client()}).router()
+	session := util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	application := quarantine.NewApplicationRouter(session)
+	return (&adminServer{application: application}).router(), db
+}
+
+func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
+	router, db := newTestAdminRouter(t)
+
+	for _, path := range []string{"/health", "/matches", "/quarantines"} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK {
+			t.Errorf("GET %s status = %d, body = %s; want %d", path, response.Code, response.Body.String(), http.StatusOK)
+		}
+	}
+	page := httptest.NewRecorder()
+	router.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Admin · Enroll a user") {
+		t.Fatalf("GET / status/body = %d, %s", page.Code, page.Body.String())
+	}
 
 	create := httptest.NewRecorder()
-	router.ServeHTTP(create, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":" alice "}`)))
+	router.ServeHTTP(create, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice"}`)))
 	if create.Code != http.StatusCreated {
-		t.Fatalf("create status = %d, body = %s", create.Code, create.Body.String())
+		t.Fatalf("create user status = %d, body = %s", create.Code, create.Body.String())
 	}
-	if create.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("setup response was not marked no-store")
+	if got := create.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("setup Cache-Control = %q, want no-store", got)
 	}
 	var setup setupResponse
 	if err := json.Unmarshal(create.Body.Bytes(), &setup); err != nil {
 		t.Fatal(err)
 	}
-	if setup.Name != "alice" || setup.Secret != testSecret || setup.OTPAuthURL == "" || setup.QRCodePNG == "" {
-		t.Fatalf("unexpected setup response: %+v", setup)
+	if setup.Name != "alice" || setup.Secret == "" || setup.OTPAuthURL == "" || setup.QRCodePNG == "" {
+		t.Fatalf("incomplete enrollment setup response: %+v", setup)
 	}
 	qrBytes, err := base64.StdEncoding.DecodeString(setup.QRCodePNG)
 	if err != nil {
 		t.Fatalf("decode QR PNG: %v", err)
 	}
 	qrImage, err := png.DecodeConfig(bytes.NewReader(qrBytes))
-	if err != nil {
-		t.Fatalf("decode QR PNG image: %v", err)
-	}
-	if qrImage.Width != 200 || qrImage.Height != 200 {
-		t.Fatalf("QR image dimensions = %dx%d, want 200x200", qrImage.Width, qrImage.Height)
+	if err != nil || qrImage.Width != 200 || qrImage.Height != 200 {
+		t.Fatalf("QR PNG config = %+v, err = %v; want 200x200", qrImage, err)
 	}
 
-	verify := httptest.NewRecorder()
-	router.ServeHTTP(verify, httptest.NewRequest(http.MethodPost, "/api/users/alice/totp/verify", strings.NewReader(`{"code":"123456"}`)))
-	if verify.Code != http.StatusOK {
-		t.Fatalf("verify status = %d, body = %s", verify.Code, verify.Body.String())
+	invalid := httptest.NewRecorder()
+	router.ServeHTTP(invalid, httptest.NewRequest(http.MethodPost, "/api/users/alice/totp/verify", strings.NewReader(`{"code":"000000"}`)))
+	if invalid.Code != http.StatusUnauthorized || strings.Contains(invalid.Body.String(), setup.Secret) || strings.Contains(invalid.Body.String(), "000000") {
+		t.Fatalf("invalid-code response = %d, %s", invalid.Code, invalid.Body.String())
 	}
-	if strings.Contains(verify.Body.String(), testSecret) || strings.Contains(verify.Body.String(), "123456") {
+	unverifiedSecure := httptest.NewRequest(http.MethodGet, "/secure", nil)
+	unverifiedSecure.Header.Set("X-TOTP-Username", "alice")
+	unverifiedSecure.Header.Set("X-TOTP-Passcode", "000000")
+	unverifiedResponse := httptest.NewRecorder()
+	router.ServeHTTP(unverifiedResponse, unverifiedSecure)
+	if unverifiedResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("unverified secure route status = %d, want %d", unverifiedResponse.Code, http.StatusUnauthorized)
+	}
+
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := httptest.NewRecorder()
+	router.ServeHTTP(verify, httptest.NewRequest(http.MethodPost, "/api/users/alice/totp/verify", strings.NewReader(`{"code":"`+code+`"}`)))
+	if verify.Code != http.StatusOK {
+		t.Fatalf("verify TOTP status = %d, body = %s", verify.Code, verify.Body.String())
+	}
+	if strings.Contains(verify.Body.String(), setup.Secret) || strings.Contains(verify.Body.String(), code) {
 		t.Fatalf("verification response leaked enrollment material: %s", verify.Body.String())
 	}
-	if !created || !verified {
-		t.Fatalf("API calls: created=%v verified=%v", created, verified)
+
+	secure := httptest.NewRequest(http.MethodGet, "/secure", nil)
+	secure.Header.Set("X-TOTP-Username", "alice")
+	secure.Header.Set("X-TOTP-Passcode", code)
+	secureResponse := httptest.NewRecorder()
+	router.ServeHTTP(secureResponse, secure)
+	if secureResponse.Code != http.StatusOK {
+		t.Fatalf("authenticated secure route status = %d, body = %s", secureResponse.Code, secureResponse.Body.String())
+	}
+
+	duplicate := httptest.NewRecorder()
+	router.ServeHTTP(duplicate, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice"}`)))
+	if duplicate.Code != http.StatusConflict || !strings.Contains(duplicate.Body.String(), "already exists") {
+		t.Fatalf("duplicate-user response = %d, %s", duplicate.Code, duplicate.Body.String())
+	}
+
+	var user users.UserModel
+	if err := db.Where("name = ?", "alice").First(&user).Error; err != nil || !user.TOTPEnrolled {
+		t.Fatalf("persisted enrollment = %+v, err = %v", user, err)
 	}
 }
 
-func TestAdminCreationFailureIsActionableAndDoesNotLeakAPIResponse(t *testing.T) {
-	const sensitive = "api-secret-must-not-leak"
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusConflict)
-		_, _ = io.WriteString(w, `{"error":"duplicate; `+sensitive+`"}`)
-	}))
-	defer api.Close()
-	base, err := parseAPIBase(api.URL)
+func TestAdminOptionsUseLoopbackAndConfiguredDatabaseDefaults(t *testing.T) {
+	t.Setenv("HIPPO_ADMIN_ADDR", "")
+	t.Setenv("SQLITE_DB_PATH", "")
+	options, err := parseOptions(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := (&adminServer{apiBase: base, client: api.Client()}).router()
-
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice"}`)))
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "already exists") {
-		t.Fatalf("duplicate response = %d, %s", response.Code, response.Body.String())
+	if options.listenAddr != "127.0.0.1:8081" || options.dbPath != ":memory:" {
+		t.Fatalf("default options = %+v, want loopback listener and in-memory SQLite", options)
 	}
-	if strings.Contains(response.Body.String(), sensitive) {
-		t.Fatal("creation error leaked API response data")
-	}
-}
 
-func TestAdminUnavailableAPIIsActionable(t *testing.T) {
-	api := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	apiURL := api.URL
-	api.Close()
-	base, err := parseAPIBase(apiURL)
+	t.Setenv("HIPPO_ADMIN_ADDR", "127.0.0.1:9091")
+	t.Setenv("SQLITE_DB_PATH", "/tmp/hippo.db")
+	options, err = parseOptions(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := (&adminServer{apiBase: base, client: &http.Client{}}).router()
-
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice"}`)))
-	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "Check its address and availability") {
-		t.Fatalf("unavailable API response = %d, %s", response.Code, response.Body.String())
+	if options.listenAddr != "127.0.0.1:9091" || options.dbPath != "/tmp/hippo.db" {
+		t.Fatalf("configured options = %+v", options)
 	}
-}
-
-func TestAdminVerificationRejectsInvalidCodeWithoutLeakingSetupSecret(t *testing.T) {
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = io.WriteString(w, `{"error":"invalid code; `+testSecret+`"}`)
-	}))
-	defer api.Close()
-	base, err := parseAPIBase(api.URL)
+	options, err = parseOptions([]string{"--listen", "127.0.0.1:8181", "--db", "override.db"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := (&adminServer{apiBase: base, client: api.Client()}).router()
-
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/users/alice/totp/verify", strings.NewReader(`{"code":"000000"}`)))
-	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), "device time") {
-		t.Fatalf("invalid-code response = %d, %s", response.Code, response.Body.String())
+	if options.listenAddr != "127.0.0.1:8181" || options.dbPath != "override.db" {
+		t.Fatalf("flag options = %+v", options)
 	}
-	if strings.Contains(response.Body.String(), testSecret) || strings.Contains(response.Body.String(), "000000") {
-		t.Fatalf("verification error leaked sensitive data: %s", response.Body.String())
+	if _, err := parseOptions([]string{"--listen", "localhost"}); err == nil {
+		t.Fatal("malformed listener accepted; want a host:port validation error")
+	}
+	if _, err := parseOptions([]string{"--server", "http://localhost:8080"}); err == nil {
+		t.Fatal("obsolete --server flag accepted")
 	}
 }
 
-func TestAdminRejectsMalformedSetupResponse(t *testing.T) {
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(w, `{"name":"alice","secret":"secret-only"}`)
-	}))
-	defer api.Close()
-	base, err := parseAPIBase(api.URL)
+func TestOpenDatabaseMigratesApplicationModels(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "migrated.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := (&adminServer{apiBase: base, client: api.Client()}).router()
-
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice"}`)))
-	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "incomplete") {
-		t.Fatalf("malformed setup response = %d, %s", response.Code, response.Body.String())
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(response.Body.String(), "secret-only") {
-		t.Fatal("malformed setup error leaked secret")
-	}
-}
-
-func TestParseAPIBaseRequiresAbsoluteHTTPURL(t *testing.T) {
-	for _, value := range []string{"", "/relative", "ftp://example.com", "http://example.com/path?token=secret"} {
-		if _, err := parseAPIBase(value); err == nil {
-			t.Errorf("parseAPIBase(%q) succeeded, want an error", value)
+	defer sqlDB.Close()
+	for _, model := range []any{
+		&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &users.UserModel{},
+	} {
+		if !db.Migrator().HasTable(model) {
+			t.Errorf("database is missing table for %T", model)
 		}
+	}
+}
+
+func TestServeShutsDownOnContextCancellation(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, listener, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	}()
+
+	client := &http.Client{Timeout: time.Second}
+	var response *http.Response
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		response, err = client.Get("http://" + listener.Addr().String())
+		if err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
+		cancel()
+		t.Fatalf("server did not start: %v", err)
+	}
+	_ = response.Body.Close()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve returned error after shutdown: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not shut down after context cancellation")
+	}
+	if _, err := client.Get("http://" + listener.Addr().String()); err == nil {
+		t.Fatal("server still accepted requests after shutdown")
 	}
 }

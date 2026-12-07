@@ -1,4 +1,4 @@
-// Admin runs a standalone web interface for provisioning users and enrolling TOTP.
+// Admin runs the full application API and user-provisioning interface.
 package main
 
 import (
@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/signal"
@@ -20,8 +22,15 @@ import (
 	"syscall"
 	"time"
 
+	util "hippopotamus"
+	"hippopotamus/quarantine"
+	"hippopotamus/users"
+
 	"github.com/gin-gonic/gin"
 	"github.com/pquerna/otp"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 )
 
 const (
@@ -29,9 +38,13 @@ const (
 	maxResponseBody = 64 << 10
 )
 
+type adminOptions struct {
+	listenAddr string
+	dbPath     string
+}
+
 type adminServer struct {
-	apiBase *url.URL
-	client  *http.Client
+	application *gin.Engine
 }
 
 type setupResponse struct {
@@ -52,66 +65,110 @@ func main() {
 	}
 }
 
-func run(args []string) error {
+func parseOptions(args []string) (adminOptions, error) {
 	flags := flag.NewFlagSet("admin", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	apiURL := flags.String("server", envOrDefault("HIPPO_URL", "http://localhost:8080"), "application API base URL")
-	listenAddr := flags.String("listen", envOrDefault("HIPPO_ADMIN_ADDR", "127.0.0.1:8081"), "admin service listen address")
+	listenAddr := flags.String("listen", envOrDefault("HIPPO_ADMIN_ADDR", "127.0.0.1:8081"), "application and admin service listen address")
+	dbPath := flags.String("db", envOrDefault("SQLITE_DB_PATH", ":memory:"), "SQLite database path")
 	if err := flags.Parse(args); err != nil {
-		return fmt.Errorf("parse arguments: %w", err)
+		return adminOptions{}, fmt.Errorf("parse arguments: %w", err)
 	}
 	if flags.NArg() != 0 {
-		return errors.New("unexpected positional arguments")
+		return adminOptions{}, errors.New("unexpected positional arguments")
 	}
-	base, err := parseAPIBase(*apiURL)
+	if _, _, err := net.SplitHostPort(*listenAddr); err != nil {
+		return adminOptions{}, errors.New("--listen must be a host:port address (default: 127.0.0.1:8081)")
+	}
+	if strings.TrimSpace(*dbPath) == "" {
+		return adminOptions{}, errors.New("--db must be a non-empty SQLite database path")
+	}
+	return adminOptions{listenAddr: *listenAddr, dbPath: *dbPath}, nil
+}
+
+func run(args []string) error {
+	options, err := parseOptions(args)
 	if err != nil {
 		return err
 	}
-	if _, _, err := net.SplitHostPort(*listenAddr); err != nil {
-		return errors.New("--listen must be a host:port address (default: 127.0.0.1:8081)")
+	db, err := openDatabase(options.dbPath)
+	if err != nil {
+		return fmt.Errorf("initialize application database: %w", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return fmt.Errorf("get application database connection: %w", err)
+	}
+	defer sqlDB.Close()
+
+	listener, err := net.Listen("tcp", options.listenAddr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", options.listenAddr, err)
 	}
 
 	gin.SetMode(gin.ReleaseMode)
-	admin := &adminServer{apiBase: base, client: &http.Client{Timeout: 15 * time.Second}}
-	server := &http.Server{
-		Addr:              *listenAddr,
-		Handler:           admin.router(),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	serverErr := make(chan error, 1)
-	go func() {
-		serverErr <- server.ListenAndServe()
-	}()
+	session := util.Session{Db: db, Logger: slog.Default()}
+	application := quarantine.NewApplicationRouter(session)
+	server := &adminServer{application: application}
+	router := server.router()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	return serve(ctx, listener, router)
+}
+
+func openDatabase(path string) (*gorm.DB, error) {
+	db, err := gorm.Open(sqlite.New(sqlite.Config{DriverName: "sqlite", DSN: path}), &gorm.Config{})
+	if err != nil {
+		return nil, err
+	}
+	if path == ":memory:" {
+		sqlDB, err := db.DB()
+		if err != nil {
+			return nil, err
+		}
+		// SQLite's in-memory database is connection-local unless shared-cache is
+		// enabled; keep the application's default database on one connection.
+		sqlDB.SetMaxOpenConns(1)
+		sqlDB.SetMaxIdleConns(1)
+	}
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &users.UserModel{}); err != nil {
+		if sqlDB, dbErr := db.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		return nil, err
+	}
+	return db, nil
+}
+
+func serve(ctx context.Context, listener net.Listener, handler http.Handler) error {
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	serverErr := make(chan error, 1)
+	go func() {
+		serverErr <- server.Serve(listener)
+	}()
+
 	select {
 	case err := <-serverErr:
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
-		return fmt.Errorf("admin service stopped: %w", err)
+		return fmt.Errorf("application server stopped: %w", err)
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shut down admin service: %w", err)
+			_ = server.Close()
+			return fmt.Errorf("shut down application server: %w", err)
 		}
 		err := <-serverErr
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("admin service stopped: %w", err)
+			return fmt.Errorf("application server stopped: %w", err)
 		}
 		return nil
 	}
-}
-
-func parseAPIBase(raw string) (*url.URL, error) {
-	base, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") || base.RawQuery != "" || base.Fragment != "" {
-		return nil, errors.New("--server must be an absolute http or https API base URL without a query or fragment")
-	}
-	return base, nil
 }
 
 func envOrDefault(name, fallback string) string {
@@ -122,8 +179,7 @@ func envOrDefault(name, fallback string) string {
 }
 
 func (s *adminServer) router() *gin.Engine {
-	router := gin.New()
-	router.Use(gin.Recovery())
+	router := s.application
 	router.GET("/", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Content-Security-Policy", "default-src 'self'; style-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
@@ -132,6 +188,20 @@ func (s *adminServer) router() *gin.Engine {
 	router.POST("/api/users", s.createUser)
 	router.POST("/api/users/:name/totp/verify", s.verifyTOTP)
 	return router
+}
+
+func (s *adminServer) callApplication(c *gin.Context, method, path string, body []byte) *httptest.ResponseRecorder {
+	request := c.Request.Clone(c.Request.Context())
+	request.Method = method
+	request.URL = &url.URL{Path: path}
+	request.RequestURI = ""
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	request.ContentLength = int64(len(body))
+	request.Header = c.Request.Header.Clone()
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	s.application.ServeHTTP(response, request)
+	return response
 }
 
 func (s *adminServer) createUser(c *gin.Context) {
@@ -144,32 +214,20 @@ func (s *adminServer) createUser(c *gin.Context) {
 		return
 	}
 	request.Name = strings.TrimSpace(request.Name)
-
 	body, err := json.Marshal(map[string]string{"name": request.Name})
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, "Could not prepare the user request.")
 		return
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, s.apiURL("/users").String(), bytes.NewReader(body))
-	if err != nil {
-		writeError(c, http.StatusInternalServerError, "Could not prepare the user request.")
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	response, err := s.client.Do(req)
-	if err != nil {
-		writeError(c, http.StatusBadGateway, "Could not reach the application API. Check its address and availability.")
-		return
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusCreated {
-		switch response.StatusCode {
+	response := s.callApplication(c, http.MethodPost, "/users", body)
+	if response.Code != http.StatusCreated {
+		switch response.Code {
 		case http.StatusBadRequest:
 			writeError(c, http.StatusBadRequest, "Enter a valid username.")
 		case http.StatusConflict:
 			writeError(c, http.StatusConflict, "A user with that username already exists.")
 		default:
-			writeError(c, http.StatusBadGateway, fmt.Sprintf("The application API could not create the user (HTTP %d).", response.StatusCode))
+			writeError(c, http.StatusBadGateway, fmt.Sprintf("The application API could not create the user (HTTP %d).", response.Code))
 		}
 		return
 	}
@@ -220,26 +278,14 @@ func (s *adminServer) verifyTOTP(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, "Enter the current authenticator code.")
 		return
 	}
-
 	body, err := json.Marshal(map[string]string{"code": strings.TrimSpace(request.Code)})
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, "Could not prepare TOTP verification.")
 		return
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, s.verifyURL(name).String(), bytes.NewReader(body))
-	if err != nil {
-		writeError(c, http.StatusInternalServerError, "Could not prepare TOTP verification.")
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	response, err := s.client.Do(req)
-	if err != nil {
-		writeError(c, http.StatusBadGateway, "Could not reach the application API to verify the code.")
-		return
-	}
-	defer response.Body.Close()
-
-	switch response.StatusCode {
+	path := "/users/" + url.PathEscape(name) + "/totp/verify"
+	response := s.callApplication(c, http.MethodPost, path, body)
+	switch response.Code {
 	case http.StatusOK:
 		var result struct {
 			Name     string `json:"name"`
@@ -259,28 +305,8 @@ func (s *adminServer) verifyTOTP(c *gin.Context) {
 	case http.StatusNotFound:
 		writeError(c, http.StatusNotFound, "The user was not found. Start enrollment again with a valid username.")
 	default:
-		writeError(c, http.StatusBadGateway, fmt.Sprintf("The application API could not verify enrollment (HTTP %d).", response.StatusCode))
+		writeError(c, http.StatusBadGateway, fmt.Sprintf("The application API could not verify enrollment (HTTP %d).", response.Code))
 	}
-}
-
-func (s *adminServer) apiURL(path string) *url.URL {
-	u := *s.apiBase
-	u.Path = strings.TrimRight(u.Path, "/") + path
-	u.RawPath = ""
-	return &u
-}
-
-func (s *adminServer) verifyURL(name string) *url.URL {
-	u := *s.apiBase
-	prefix := strings.TrimRight(u.EscapedPath(), "/")
-	rawPath := prefix + "/users/" + url.PathEscape(name) + "/totp/verify"
-	decodedPath, err := url.PathUnescape(rawPath)
-	if err != nil {
-		decodedPath = rawPath
-	}
-	u.Path = decodedPath
-	u.RawPath = rawPath
-	return &u
 }
 
 func writeError(c *gin.Context, status int, message string) {
