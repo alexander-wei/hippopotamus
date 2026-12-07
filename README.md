@@ -16,4 +16,4 @@ The SQLite database path defaults to `./hippopotamus.db`, shared by the admin an
 
 The admin UI has no separate login. Keep it bound to loopback unless it is placed behind an authenticated, trusted access boundary. Treat the setup URI and secret as private enrollment material.
 
-The quarantiner listener tries the first available port in the inclusive range configured by `HIPPO_QUARANTINE_PORT_START` and `HIPPO_QUARANTINE_PORT_END`. The defaults are `8080` and `65535`; set both to limit the range, for example `8080` and `8090`. Invalid ranges and exhausted ranges are reported as startup errors.
+The quarantiner listener tries the first available port in the inclusive range configured by `HIPPO_QUARANTINE_PORT_START` and `HIPPO_QUARANTINE_PORT_END`. The defaults are `49152` and `65535`; set both to limit the range. Invalid ranges and exhausted ranges are reported as startup errors.

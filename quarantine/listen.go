@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	defaultListenPortStart = 8080
+	defaultListenPortStart = 49152
 	defaultListenPortEnd   = 65535
 	listenPortStartEnv     = "HIPPO_QUARANTINE_PORT_START"
 	listenPortEndEnv       = "HIPPO_QUARANTINE_PORT_END"
