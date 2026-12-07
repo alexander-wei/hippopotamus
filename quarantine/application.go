@@ -47,7 +47,8 @@ func newApplicationRouter(controller Controller, session util.Session) *gin.Engi
 	app.GET("/quarantines", controller.GetQuarantines)
 
 	app.GET("/sessions/:uuid", controller.GetSession)
-	app.GET("/sessions/:uuid/allow", controller.AllowSession)
+	app.GET("/sessions/:uuid/release", controller.ReleaseSessionFlow)
+	app.GET("/sessions/:uuid/allow", users.TotpMiddleware(session.Db), controller.AllowSession)
 
 	app.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "OK")
@@ -113,7 +114,7 @@ func (this *Poller) Main(sessionModel *SessionModel) error {
 	for ctx.Err() == nil && this.CheckForAuthorization(sessionModel, 12) {
 		this.Logger.Info("Waiting for quarantiner to finish")
 		this.Logger.Info(fmt.Sprintf("Session management %s/sessions/%s", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))
-		this.Logger.Info(fmt.Sprintf("Session allow %s/sessions/%s/allow", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))
+		this.Logger.Info(fmt.Sprintf("Session release flow %s/sessions/%s/release", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))
 		// if it is good then break
 		select {
 		case <-ctx.Done():
