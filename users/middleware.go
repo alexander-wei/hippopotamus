@@ -9,7 +9,6 @@ import (
 )
 
 type TotpHeader struct {
-	Username string `header:"X-TOTP-Username"`
 	Passcode string `header:"X-TOTP-Passcode"`
 }
 
@@ -21,14 +20,24 @@ func TotpMiddleware(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		var user UserModel
-		if totpHeader.Username == "" ||
-			db.Where("name = ?", totpHeader.Username).First(&user).Error != nil ||
-			!user.TOTPEnrolled ||
-			!totp.Validate(totpHeader.Passcode, user.Key.Secret) {
+		var users []UserModel
+		if db.Where("totp_enrolled = ?", true).Find(&users).Error != nil {
 			c.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
+
+		valid := false
+		for _, user := range users {
+			if totp.Validate(totpHeader.Passcode, user.Key.Secret) {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+
 		c.Next()
 	}
 }
