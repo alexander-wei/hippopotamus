@@ -27,7 +27,18 @@ type Poller struct {
 }
 
 func NewPoller(controller Controller, session util.Session) *Poller {
+	app := newApplicationRouter(controller, session)
+	server := &http.Server{Handler: app}
+	return &Poller{Attempts: 0, App: app, Server: server, Session: session}
+}
 
+// NewApplicationRouter returns the complete application API router without
+// starting a listener. It can be embedded in processes that own their server.
+func NewApplicationRouter(session util.Session) *gin.Engine {
+	return newApplicationRouter(Controller{Session: session}, session)
+}
+
+func newApplicationRouter(controller Controller, session util.Session) *gin.Engine {
 	app := gin.Default()
 	app.POST("/matches", controller.CreateMatch)
 	app.GET("/matches", controller.GetMatches)
@@ -49,8 +60,7 @@ func NewPoller(controller Controller, session util.Session) *Poller {
 	app.POST("/totp", userC.NewUser)
 	app.GET("/secure", users.TotpMiddleware(session.Db), userC.SecureRoute)
 
-	server := &http.Server{Handler: app}
-	return &Poller{Attempts: 0, App: app, Server: server, Session: session}
+	return app
 }
 
 func (this *Poller) CheckForAuthorization(
