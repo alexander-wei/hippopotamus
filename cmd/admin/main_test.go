@@ -58,6 +58,9 @@ func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Admin · Enroll a user") {
 		t.Fatalf("GET / status/body = %d, %s", page.Code, page.Body.String())
 	}
+	if policy := page.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "img-src 'self' data:") {
+		t.Fatalf("admin page Content-Security-Policy = %q; want data: images allowed for the enrollment QR code", policy)
+	}
 
 	create := httptest.NewRecorder()
 	router.ServeHTTP(create, httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice"}`)))
