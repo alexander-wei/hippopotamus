@@ -69,7 +69,7 @@ func parseOptions(args []string) (adminOptions, error) {
 	flags := flag.NewFlagSet("admin", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", envOrDefault("HIPPO_ADMIN_ADDR", "127.0.0.1:8081"), "application and admin service listen address")
-	dbPath := flags.String("db", envOrDefault("SQLITE_DB_PATH", ":memory:"), "SQLite database path")
+	dbPath := flags.String("db", util.DatabasePathFromEnv(), "SQLite database path")
 	if err := flags.Parse(args); err != nil {
 		return adminOptions{}, fmt.Errorf("parse arguments: %w", err)
 	}
