@@ -15,3 +15,5 @@ Open http://127.0.0.1:8081 to create a user and enroll an authenticator. The pag
 The SQLite database path defaults to `./hippopotamus.db`, shared by the admin and shell commands. Set `SQLITE_DB_PATH` to use another path; the admin command's `--db` flag overrides it. The application database is initialized and migrated on startup without deleting existing user or TOTP enrollment data.
 
 The admin UI has no separate login. Keep it bound to loopback unless it is placed behind an authenticated, trusted access boundary. Treat the setup URI and secret as private enrollment material.
+
+The quarantiner listener tries the first available port in the inclusive range configured by `HIPPO_QUARANTINE_PORT_START` and `HIPPO_QUARANTINE_PORT_END`. The defaults are `8080` and `65535`; set both to limit the range, for example `8080` and `8090`. Invalid ranges and exhausted ranges are reported as startup errors.
