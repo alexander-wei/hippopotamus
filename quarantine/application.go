@@ -43,7 +43,9 @@ func NewPoller(controller Controller, session util.Session) *Poller {
 	}) //}
 
 	userC := users.Controller{Session: session}
-	app.GET("/totp", userC.NewUser)
+	app.POST("/totp", userC.NewUser)
+	app.GET("/secure", users.TotpMiddleware(), userC.SecureRoute)
+
 	server := &http.Server{Handler: app}
 	return &Poller{Attempts: 0, App: app, Server: server, Session: session}
 }

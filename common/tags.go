@@ -18,3 +18,7 @@ func (tags *Tags) toMap() map[string]string {
 	}
 	return tagsMap
 }
+
+func (tags *Tags) GetName() string {
+	return tags.toMap()["name"]
+}

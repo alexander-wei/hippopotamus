@@ -9,5 +9,5 @@ import (
 type UserModel struct {
 	gorm.Model
 	common.Tags
-	Secret Secret
+	Key
 }

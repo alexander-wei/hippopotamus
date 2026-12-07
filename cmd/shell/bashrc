@@ -1,0 +1,8 @@
+#!/bin/bash
+shopt -s extdebug
+
+source /etc/bash.bashrc
+
+#trap '/tmp/hippo "$BASH_COMMAND"' DEBUG
+
+trap 'read -r -a argv <<< "$BASH_COMMAND"; SQLITE_DB_PATH=/tmp/db.sqlite /tmp/hippo "${argv[@]}"; false' DEBUG

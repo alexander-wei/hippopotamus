@@ -17,10 +17,15 @@ type Controller struct {
 }
 
 func (this *Controller) NewUser(c *gin.Context) {
+	user := new(UserModel)
+	if err := c.ShouldBindJSON(&user); err != nil {
+		panic(err)
+	}
+
 	key := func() *otp.Key {
 		if key, err := totp.Generate(totp.GenerateOpts{
-			Issuer:      "hippopotamus",
-			AccountName: "test",
+			Issuer:      "hippo",
+			AccountName: user.GetName(),
 		}); err == nil {
 			return key
 		}
@@ -39,5 +44,13 @@ func (this *Controller) NewUser(c *gin.Context) {
 		}
 		return buf
 	}()
+
+	user.Key = Key{orig: key.String()}
+	this.Db.Create(user)
+
 	c.Data(http.StatusOK, "image/png", pngBuffer.Bytes())
+}
+
+func (this *Controller) SecureRoute(c *gin.Context) {
+	c.String(http.StatusOK, "OK")
 }
