@@ -107,7 +107,7 @@ func run(args []string) error {
 
 	gin.SetMode(gin.ReleaseMode)
 	session := util.Session{Db: db, Logger: slog.Default()}
-	application := quarantine.NewApplicationRouter(session)
+	application := newAdminApplicationRouter(session)
 	server := &adminServer{application: application}
 	router := server.router()
 
@@ -176,6 +176,16 @@ func envOrDefault(name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func newAdminApplicationRouter(session util.Session) *gin.Engine {
+	router := quarantine.NewApplicationRouter(session)
+	userC := users.Controller{Session: session}
+	router.POST("/users", userC.NewUser)
+	router.POST("/users/:name/totp/verify", userC.VerifyTOTP)
+	// Keep the original enrollment path available for existing admin clients.
+	router.POST("/totp", userC.NewUser)
+	return router
 }
 
 func (s *adminServer) router() *gin.Engine {
