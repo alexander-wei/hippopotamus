@@ -23,12 +23,7 @@ func main() {
 			os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug},
 		),
 	)
-	dbOptions := util.DatabaseOptions{DbPath: func() string {
-		if val, found := os.LookupEnv("SQLITE_DB_PATH"); found {
-			return val
-		}
-		return ":memory:"
-	}()}
+	dbOptions := util.DatabaseOptions{DbPath: util.DatabasePathFromEnv()}
 
 	db := func() *gorm.DB {
 		if db, err := gorm.Open(sqlite.Open(dbOptions.DbPath), &gorm.Config{}); err == nil {

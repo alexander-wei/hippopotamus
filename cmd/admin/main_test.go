@@ -141,8 +141,8 @@ func TestAdminOptionsUseLoopbackAndConfiguredDatabaseDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if options.listenAddr != "127.0.0.1:8081" || options.dbPath != ":memory:" {
-		t.Fatalf("default options = %+v, want loopback listener and in-memory SQLite", options)
+	if options.listenAddr != "127.0.0.1:8081" || options.dbPath != util.DefaultDatabasePath {
+		t.Fatalf("default options = %+v, want loopback listener and shared persistent SQLite", options)
 	}
 
 	t.Setenv("HIPPO_ADMIN_ADDR", "127.0.0.1:9091")
@@ -166,6 +166,47 @@ func TestAdminOptionsUseLoopbackAndConfiguredDatabaseDefaults(t *testing.T) {
 	}
 	if _, err := parseOptions([]string{"--server", "http://localhost:8080"}); err == nil {
 		t.Fatal("obsolete --server flag accepted")
+	}
+}
+
+func TestOpenDatabasePreservesEnrolledUserAcrossReopen(t *testing.T) {
+	databasePath := filepath.Join(t.TempDir(), "application.db")
+	db, err := openDatabase(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := users.UserModel{
+		Name:         "alice",
+		Key:          users.Key{Secret: "existing-totp-secret"},
+		TOTPEnrolled: true,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatalf("create enrolled user: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatalf("close initial database: %v", err)
+	}
+
+	reopened, err := openDatabase(databasePath)
+	if err != nil {
+		t.Fatalf("reopen database: %v", err)
+	}
+	reopenedSQLDB, err := reopened.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopenedSQLDB.Close()
+
+	var persisted users.UserModel
+	if err := reopened.Where("name = ?", "alice").First(&persisted).Error; err != nil {
+		t.Fatalf("read enrolled user after reopening: %v", err)
+	}
+	if persisted.Key.Secret != "existing-totp-secret" || !persisted.TOTPEnrolled {
+		t.Fatalf("reopened enrollment = secret %q, enrolled %t; want original secret and enrollment", persisted.Key.Secret, persisted.TOTPEnrolled)
 	}
 }
 
