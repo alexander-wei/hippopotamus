@@ -1,21 +1,29 @@
 package quarantine
 
 import (
-	"hippopotamus"
-	"testing"
-
 	"log/slog"
 	"os"
+	"testing"
+
+	"hippopotamus"
 
 	"github.com/go-openapi/testify/v2/assert"
 
-	"gorm.io/driver/sqlite"
+	gormsqlite "gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 )
 
 var Db *gorm.DB
 var Session SessionModel
 var AnotherSession SessionModel
+
+func openTestDB(dsn string) (*gorm.DB, error) {
+	return gorm.Open(gormsqlite.New(gormsqlite.Config{
+		DriverName: "sqlite",
+		DSN:        dsn,
+	}), &gorm.Config{})
+}
 
 func TestMain(m *testing.M) {
 	Logger := slog.New(
@@ -23,14 +31,12 @@ func TestMain(m *testing.M) {
 			os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug},
 		),
 	)
-	Db = func() *gorm.DB {
-		if db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{}); err == nil {
-			return db
-		}
-		Logger.Error("Could not open database")
+	var err error
+	Db, err = openTestDB(":memory:")
+	if err != nil {
+		Logger.Error("Could not open database", "error", err)
 		os.Exit(1)
-		return nil
-	}()
+	}
 
 	if err := Db.AutoMigrate(
 		&MatchModel{},
@@ -49,7 +55,7 @@ func TestMain(m *testing.M) {
 	Session = *NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content", CommandArgs: []string{}})
 	AnotherSession = *NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content ", CommandArgs: []string{}})
 
-	m.Run()
+	os.Exit(m.Run())
 }
 
 func TestQuarantineLookup(t *testing.T) {
