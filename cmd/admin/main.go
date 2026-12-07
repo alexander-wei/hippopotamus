@@ -113,7 +113,25 @@ func run(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	logAdminStartup(slog.Default(), listener.Addr())
 	return serve(ctx, listener, router)
+}
+
+func enrollmentURL(addr net.Addr) string {
+	host, port, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return ""
+	}
+	if host == "" {
+		host = "localhost"
+	} else if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		host = "localhost"
+	}
+	return (&url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/"}).String()
+}
+
+func logAdminStartup(logger *slog.Logger, addr net.Addr) {
+	logger.Info("admin server is running", "address", addr.String(), "enrollment_url", enrollmentURL(addr))
 }
 
 func openDatabase(path string) (*gorm.DB, error) {
