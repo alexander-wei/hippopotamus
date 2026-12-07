@@ -10,7 +10,7 @@ Run the application server, then start the standalone admin web service:
 go run ./cmd/admin --server http://localhost:8080 --listen 127.0.0.1:8081
 ```
 
-Open http://127.0.0.1:8081 to create a user and enroll an authenticator. The page displays the one-time authenticator URI and secret after user creation, then reports completion only when the application accepts the current code.
+Open http://127.0.0.1:8081 to create a user and enroll an authenticator. The page displays a scannable QR code along with the one-time authenticator URI and secret after user creation, then reports completion only when the application accepts the current code.
 
 The application API URL defaults to `HIPPO_URL` or `http://localhost:8080`; the admin listen address defaults to `HIPPO_ADMIN_ADDR` or `127.0.0.1:8081`. The corresponding `--server` and `--listen` flags override those values.
 

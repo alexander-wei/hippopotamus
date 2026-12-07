@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -90,8 +93,19 @@ func TestAdminEnrollmentFlowUsesApplicationAPI(t *testing.T) {
 	if err := json.Unmarshal(create.Body.Bytes(), &setup); err != nil {
 		t.Fatal(err)
 	}
-	if setup.Name != "alice" || setup.Secret != testSecret || setup.OTPAuthURL == "" {
+	if setup.Name != "alice" || setup.Secret != testSecret || setup.OTPAuthURL == "" || setup.QRCodePNG == "" {
 		t.Fatalf("unexpected setup response: %+v", setup)
+	}
+	qrBytes, err := base64.StdEncoding.DecodeString(setup.QRCodePNG)
+	if err != nil {
+		t.Fatalf("decode QR PNG: %v", err)
+	}
+	qrImage, err := png.DecodeConfig(bytes.NewReader(qrBytes))
+	if err != nil {
+		t.Fatalf("decode QR PNG image: %v", err)
+	}
+	if qrImage.Width != 200 || qrImage.Height != 200 {
+		t.Fatalf("QR image dimensions = %dx%d, want 200x200", qrImage.Width, qrImage.Height)
 	}
 
 	verify := httptest.NewRecorder()

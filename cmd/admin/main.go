@@ -4,10 +4,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +21,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pquerna/otp"
 )
 
 const (
@@ -35,6 +38,7 @@ type setupResponse struct {
 	Name       string `json:"name"`
 	Secret     string `json:"secret"`
 	OTPAuthURL string `json:"otpauth_url"`
+	QRCodePNG  string `json:"qr_code_png"`
 }
 
 type errorResponse struct {
@@ -176,8 +180,30 @@ func (s *adminServer) createUser(c *gin.Context) {
 		writeError(c, http.StatusBadGateway, "The application API returned incomplete authenticator setup material.")
 		return
 	}
+	qrCodePNG, err := makeQRCodePNG(setup.OTPAuthURL)
+	if err != nil {
+		writeError(c, http.StatusBadGateway, "The application API returned an invalid authenticator setup URI.")
+		return
+	}
+	setup.QRCodePNG = qrCodePNG
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, setup)
+}
+
+func makeQRCodePNG(otpAuthURL string) (string, error) {
+	key, err := otp.NewKeyFromURL(otpAuthURL)
+	if err != nil {
+		return "", err
+	}
+	qrImage, err := key.Image(200, 200)
+	if err != nil {
+		return "", err
+	}
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, qrImage); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(pngData.Bytes()), nil
 }
 
 func (s *adminServer) verifyTOTP(c *gin.Context) {
@@ -308,6 +334,7 @@ const adminPage = `<!doctype html>
           document.getElementById("setup-name").textContent = result.name;
           document.getElementById("setup-secret").textContent = result.secret;
           document.getElementById("setup-uri").textContent = result.otpauth_url;
+          document.getElementById("setup-qr").src = "data:image/png;base64," + result.qr_code_png;
           setup.classList.remove("d-none");
           createForm.classList.add("d-none");
           codeInput.focus();
@@ -328,6 +355,7 @@ const adminPage = `<!doctype html>
           setup.classList.add("d-none");
           document.getElementById("setup-secret").textContent = "";
           document.getElementById("setup-uri").textContent = "";
+          document.getElementById("setup-qr").removeAttribute("src");
           complete.textContent = "TOTP enrollment is complete for " + enrolledName + ".";
           complete.classList.remove("d-none");
         } catch (err) {
@@ -351,7 +379,8 @@ const adminPage = `<!doctype html>
     </form>
     <section id="setup" class="card card-body mt-4 d-none" aria-live="polite">
       <h2 class="h5">Set up an authenticator for <span id="setup-name"></span></h2>
-      <p>Scan the URI with your authenticator, or enter the secret manually. Keep this setup material private.</p>
+      <p>Scan this QR code with your authenticator, or enter the secret manually. Keep this setup material private.</p>
+      <img id="setup-qr" class="img-fluid mb-3" width="200" height="200" alt="Authenticator setup QR code">
       <dl>
         <dt>Authenticator URI</dt>
         <dd id="setup-uri" class="font-monospace text-break"></dd>
