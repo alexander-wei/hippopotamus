@@ -35,8 +35,9 @@ func TestConfiguredListenPortRangeDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (ListenPortRange{Start: defaultListenPortStart, End: defaultListenPortEnd}) {
-		t.Fatalf("default range = %+v, want %d-%d", got, defaultListenPortStart, defaultListenPortEnd)
+	want := ListenPortRange{Start: 49152, End: 65535}
+	if got != want {
+		t.Fatalf("default range = %+v, want %+v", got, want)
 	}
 }
 
