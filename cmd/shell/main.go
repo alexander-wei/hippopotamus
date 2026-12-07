@@ -47,12 +47,17 @@ func main() {
 
 	quarantineRepository := quarantine.QuarantineRepository{Db: session.Db}
 
-	poller := quarantine.NewPoller(quarantine.Controller{Session: session}, session)
+	listenPorts, err := quarantine.ListenPortRangeFromEnv()
+	if err != nil {
+		logger.Error("Invalid quarantiner listen-port range", "error", err)
+		return
+	}
+	poller := quarantine.NewPollerWithPortRange(quarantine.Controller{Session: session}, session, listenPorts)
 	//
 	//
 	//
 	if err := poller.Main(sessionModel); err != nil {
-		logger.Info("Interrupted polling routine")
+		logger.Error("Quarantiner stopped", "error", err)
 		return
 	}
 	//

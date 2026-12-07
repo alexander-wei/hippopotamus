@@ -22,14 +22,23 @@ type Poller struct {
 	Attempts int
 	App      *gin.Engine
 	Server   *http.Server
+	ports    ListenPortRange
 
 	util.Session
 }
 
 func NewPoller(controller Controller, session util.Session) *Poller {
+	return NewPollerWithPortRange(controller, session, ListenPortRange{
+		Start: defaultListenPortStart,
+		End:   defaultListenPortEnd,
+	})
+}
+
+// NewPollerWithPortRange creates a poller using the provided inclusive port range.
+func NewPollerWithPortRange(controller Controller, session util.Session, ports ListenPortRange) *Poller {
 	app := newApplicationRouter(controller, session)
 	server := &http.Server{Handler: app}
-	return &Poller{Attempts: 0, App: app, Server: server, Session: session}
+	return &Poller{Attempts: 0, App: app, Server: server, Session: session, ports: ports}
 }
 
 // NewApplicationRouter returns the quarantine application router without
@@ -73,17 +82,15 @@ func (this *Poller) CheckForAuthorization(
 func (this *Poller) Authorizes(command util.Command) {}
 
 func (this *Poller) Main(sessionModel *SessionModel) error {
+	ln, err := listenWithinPortRange(this.ports, func(port int) (net.Listener, error) {
+		this.Logger.Info(fmt.Sprintf("Attempting to listen on port %d", port))
+		return net.Listen("tcp", fmt.Sprintf(":%d", port))
+	})
+	if err != nil {
+		return fmt.Errorf("start quarantiner listener: %w", err)
+	}
+	this.Server.Addr = ln.Addr().String()
 	go func() {
-		p := 8080
-		var err error
-		var ln net.Listener
-
-		for err != nil || ln == nil {
-			this.Logger.Info(fmt.Sprintf("Attempting to listen on port %d", p))
-			ln, err = net.Listen("tcp", fmt.Sprintf(":%d", p))
-			p += 1
-		}
-		this.Server.Addr = ln.Addr().String()
 		if err := this.Server.Serve(ln); err != nil {
 			this.Logger.Info(fmt.Sprintf("%#v", err))
 		}
