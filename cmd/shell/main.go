@@ -4,6 +4,7 @@ import (
 	"fmt"
 	util "hippopotamus"
 	"hippopotamus/quarantine"
+	"hippopotamus/users"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -37,7 +38,7 @@ func main() {
 		panic("failed to connect database")
 	}()
 
-	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &users.UserModel{}); err != nil {
 		logger.Error("Could not migrate database")
 		panic(err)
 	}
