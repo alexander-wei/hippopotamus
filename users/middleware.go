@@ -4,30 +4,30 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
+	"gorm.io/gorm"
 )
 
 type TotpHeader struct {
-	username string `header:"X-TOTP-Username"`
-	passcode string `header:"X-TOTP-Passcode"`
+	Username string `header:"X-TOTP-Username"`
+	Passcode string `header:"X-TOTP-Passcode"`
 }
 
-func TotpMiddleware() gin.HandlerFunc {
+func TotpMiddleware(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		totpHeader := new(TotpHeader)
-		user := new(UserModel)
+		var totpHeader TotpHeader
 		if err := c.ShouldBindHeader(&totpHeader); err != nil {
-			panic(err)
-		}
-
-		key, err := otp.NewKeyFromURL(user.orig)
-		if err != nil {
-			panic(err)
-		}
-
-		if !totp.Validate(totpHeader.passcode, key.Secret()) {
 			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+
+		var user UserModel
+		if totpHeader.Username == "" ||
+			db.Where("name = ?", totpHeader.Username).First(&user).Error != nil ||
+			!user.TOTPEnrolled ||
+			!totp.Validate(totpHeader.Passcode, user.Key.Secret) {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
 		}
 		c.Next()
 	}

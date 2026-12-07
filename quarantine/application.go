@@ -43,8 +43,11 @@ func NewPoller(controller Controller, session util.Session) *Poller {
 	}) //}
 
 	userC := users.Controller{Session: session}
+	app.POST("/users", userC.NewUser)
+	app.POST("/users/:name/totp/verify", userC.VerifyTOTP)
+	// Keep the original enrollment path available for existing clients.
 	app.POST("/totp", userC.NewUser)
-	app.GET("/secure", users.TotpMiddleware(), userC.SecureRoute)
+	app.GET("/secure", users.TotpMiddleware(session.Db), userC.SecureRoute)
 
 	server := &http.Server{Handler: app}
 	return &Poller{Attempts: 0, App: app, Server: server, Session: session}

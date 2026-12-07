@@ -1,6 +1,5 @@
 package users
 
 type Key struct {
-	//gorm.Model
-	orig string
+	Secret string `json:"-" gorm:"column:totp_secret"`
 }
