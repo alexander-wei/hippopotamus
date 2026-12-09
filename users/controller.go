@@ -3,6 +3,7 @@ package users
 import (
 	"errors"
 	util "hippopotamus"
+	"hippopotamus/common"
 	"net/http"
 	"strings"
 
@@ -18,6 +19,7 @@ type Controller struct {
 func (this *Controller) NewUser(c *gin.Context) {
 	var request struct {
 		Name string `json:"name" binding:"required"`
+		common.Tags
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "provide a non-empty name"})
@@ -26,6 +28,11 @@ func (this *Controller) NewUser(c *gin.Context) {
 	request.Name = strings.TrimSpace(request.Name)
 	if request.Name == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "provide a non-empty name"})
+		return
+	}
+
+	if err := request.Tags.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -43,7 +50,7 @@ func (this *Controller) NewUser(c *gin.Context) {
 		return
 	}
 
-	user := &UserModel{Name: request.Name, Key: Key{Secret: key.Secret()}}
+	user := &UserModel{Name: request.Name, Key: Key{Secret: key.Secret()}, Tags: request.Tags}
 	if err := this.Db.Create(user).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			c.JSON(http.StatusConflict, gin.H{"error": "user already exists"})
@@ -56,6 +63,7 @@ func (this *Controller) NewUser(c *gin.Context) {
 	// Setup material is returned only in this one-time enrollment response.
 	c.JSON(http.StatusCreated, gin.H{
 		"name":        user.Name,
+		"tags":        user.Tags.Tags,
 		"secret":      key.Secret(),
 		"otpauth_url": key.URL(),
 	})

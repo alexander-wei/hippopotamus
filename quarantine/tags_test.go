@@ -1,0 +1,209 @@
+package quarantine
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	util "hippopotamus"
+	"hippopotamus/common"
+	"hippopotamus/users"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
+)
+
+func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
+	db, err := openTestDB(filepath.Join(t.TempDir(), "tags.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&MatchModel{}, &SessionModel{}, &QuarantineModel{}, &users.UserModel{}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantTags := common.Tags{Tags: []common.Tag{{Key: "team", Value: "platform"}, {Key: "state", Value: "review"}}}
+	user := users.UserModel{Name: "alice", Tags: wantTags}
+	match := MatchModel{Pattern: "^command$", Tags: wantTags}
+	sessionUUID := "550e8400-e29b-41d4-a716-446655440000"
+	session := SessionModel{Uuid: sessionUUID, Command: util.Command{Command0: "command"}, Tags: wantTags}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&match).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&session).Error; err != nil {
+		t.Fatal(err)
+	}
+	quarantine := QuarantineModel{SessionID: session.ID, Tags: wantTags}
+	if err := db.Create(&quarantine).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var loadedUser users.UserModel
+	var loadedMatch MatchModel
+	var loadedSession SessionModel
+	var loadedQuarantine QuarantineModel
+	for _, err := range []error{
+		db.First(&loadedUser, user.ID).Error,
+		db.First(&loadedMatch, match.ID).Error,
+		db.First(&loadedSession, session.ID).Error,
+		db.First(&loadedQuarantine, quarantine.ID).Error,
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tags := range map[string]common.Tags{
+		"user": loadedUser.Tags, "match": loadedMatch.Tags,
+		"session": loadedSession.Tags, "quarantine": loadedQuarantine.Tags,
+	} {
+		if !reflect.DeepEqual(tags, wantTags) {
+			t.Errorf("%s tags = %#v, want %#v", name, tags, wantTags)
+		}
+		if err := tags.Validate(); err != nil {
+			t.Errorf("%s tags failed validation after persistence: %v", name, err)
+		}
+	}
+
+	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	for _, target := range []string{"/matches", "/sessions/" + sessionUUID, "/quarantines"} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, body = %s", target, response.Code, response.Body.String())
+		}
+		if !strings.Contains(response.Body.String(), `"tags":[{"key":"team","value":"platform"},{"key":"state","value":"review"}]`) {
+			t.Errorf("GET %s JSON omitted serialized tags: %s", target, response.Body.String())
+		}
+	}
+
+	encoded, err := json.Marshal(loadedUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"tags":[{"key":"team","value":"platform"},{"key":"state","value":"review"}]`) {
+		t.Fatalf("user API JSON omitted serialized tags: %s", encoded)
+	}
+}
+
+func TestMatchAPIValidatesAndStoresTags(t *testing.T) {
+	db, err := openTestDB(filepath.Join(t.TempDir(), "match-tags.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&MatchModel{}, &SessionModel{}, &QuarantineModel{}, &users.UserModel{}); err != nil {
+		t.Fatal(err)
+	}
+	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+
+	for _, body := range []string{
+		`{"pattern":"^x$","tags":[{"key":"","value":"bad"}]}`,
+		`{"pattern":"^x$","tags":[{"key":"x","value":"one"},{"key":"x","value":"two"}]}`,
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/matches", strings.NewReader(body)))
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("POST /matches with invalid tags status = %d, want %d; body=%s", response.Code, http.StatusBadRequest, response.Body.String())
+		}
+	}
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/matches", strings.NewReader(`{"pattern":"^x$","tags":[{"key":"kind","value":"command"}]}`)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid POST /matches status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var saved MatchModel
+	if err := db.First(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := saved.Tags.Get("kind"); !ok || value != "command" {
+		t.Fatalf("persisted match tags = %#v, want kind=command", saved.Tags)
+	}
+}
+
+func TestUserAPIAcceptsAndReturnsTags(t *testing.T) {
+	db, err := openTestDB(filepath.Join(t.TempDir(), "user-tags.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&users.UserModel{}); err != nil {
+		t.Fatal(err)
+	}
+	controller := users.Controller{Session: util.Session{Db: db}}
+	// Exercise the controller through the same JSON boundary used by the admin enrollment API.
+	gin.SetMode(gin.TestMode)
+	ginRouter := gin.New()
+	ginRouter.POST("/users", controller.NewUser)
+
+	for _, body := range []string{
+		`{"name":"bad-tags","tags":[{"key":" ","value":"x"}]}`,
+		`{"name":"duplicate-tags","tags":[{"key":"x","value":"one"},{"key":"x","value":"two"}]}`,
+	} {
+		response := httptest.NewRecorder()
+		ginRouter.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(body)))
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("POST /users invalid tags status = %d, want %d; body=%s", response.Code, http.StatusBadRequest, response.Body.String())
+		}
+	}
+
+	response := httptest.NewRecorder()
+	ginRouter.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(`{"name":"tagged-user","tags":[{"key":"team","value":"platform"}]}`)))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("POST /users status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"tags":[{"key":"team","value":"platform"}]`) {
+		t.Fatalf("POST /users response omitted tags: %s", response.Body.String())
+	}
+	var saved users.UserModel
+	if err := db.Where("name = ?", "tagged-user").First(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := saved.Tags.Get("team"); !ok || value != "platform" {
+		t.Fatalf("persisted user tags = %#v, want team=platform", saved.Tags)
+	}
+}
+
+type legacySessionModel struct {
+	gorm.Model
+	Uuid string
+	util.Command
+}
+
+func (legacySessionModel) TableName() string { return "session_models" }
+
+func TestSessionTagsMigrationPreservesExistingRows(t *testing.T) {
+	db, err := openTestDB(filepath.Join(t.TempDir(), "legacy-sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&legacySessionModel{}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := legacySessionModel{Uuid: "existing-session", Command: util.Command{Command0: "existing", CommandArgs: []string{"arg"}}}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.AutoMigrate(&SessionModel{}); err != nil {
+		t.Fatal(err)
+	}
+	var migrated SessionModel
+	if err := db.First(&migrated, legacy.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Uuid != legacy.Uuid || migrated.Command.Command0 != "existing" || len(migrated.Command.CommandArgs) != 1 || migrated.Command.CommandArgs[0] != "arg" {
+		t.Fatalf("existing session after tag migration = %#v", migrated)
+	}
+	if len(migrated.Tags.Tags) != 0 {
+		t.Fatalf("new tags column should be empty for existing rows, got %#v", migrated.Tags)
+	}
+}

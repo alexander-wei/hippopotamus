@@ -17,6 +17,7 @@ import (
 	"time"
 
 	util "hippopotamus"
+	"hippopotamus/common"
 	"hippopotamus/quarantine"
 	"hippopotamus/users"
 
@@ -87,7 +88,7 @@ func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
 	}
 
 	create := httptest.NewRecorder()
-	router.ServeHTTP(create, requestWithCookie(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice"}`), cookie))
+	router.ServeHTTP(create, requestWithCookie(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice","tags":[{"key":"team","value":"platform"}]}`), cookie))
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create user status = %d, body = %s", create.Code, create.Body.String())
 	}
@@ -98,7 +99,7 @@ func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
 	if err := json.Unmarshal(create.Body.Bytes(), &setup); err != nil {
 		t.Fatal(err)
 	}
-	if setup.Name != "alice" || setup.Secret == "" || setup.OTPAuthURL == "" || setup.QRCodePNG == "" {
+	if setup.Name != "alice" || setup.Secret == "" || setup.OTPAuthURL == "" || setup.QRCodePNG == "" || len(setup.Tags) != 1 || setup.Tags[0] != (common.Tag{Key: "team", Value: "platform"}) {
 		t.Fatalf("incomplete enrollment setup response: %+v", setup)
 	}
 	qrBytes, err := base64.StdEncoding.DecodeString(setup.QRCodePNG)

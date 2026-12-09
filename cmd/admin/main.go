@@ -27,6 +27,7 @@ import (
 	"time"
 
 	util "hippopotamus"
+	"hippopotamus/common"
 	"hippopotamus/quarantine"
 	"hippopotamus/users"
 
@@ -59,10 +60,11 @@ type adminServer struct {
 }
 
 type setupResponse struct {
-	Name       string `json:"name"`
-	Secret     string `json:"secret"`
-	OTPAuthURL string `json:"otpauth_url"`
-	QRCodePNG  string `json:"qr_code_png"`
+	Name       string       `json:"name"`
+	Tags       []common.Tag `json:"tags"`
+	Secret     string       `json:"secret"`
+	OTPAuthURL string       `json:"otpauth_url"`
+	QRCodePNG  string       `json:"qr_code_png"`
 }
 
 type errorResponse struct {
@@ -383,13 +385,18 @@ func (s *adminServer) createUser(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBody)
 	var request struct {
 		Name string `json:"name" binding:"required"`
+		common.Tags
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || strings.TrimSpace(request.Name) == "" {
 		writeError(c, http.StatusBadRequest, "Enter a valid username.")
 		return
 	}
 	request.Name = strings.TrimSpace(request.Name)
-	body, err := json.Marshal(map[string]string{"name": request.Name})
+	if err := request.Tags.Validate(); err != nil {
+		writeError(c, http.StatusBadRequest, "Enter valid user tags.")
+		return
+	}
+	body, err := json.Marshal(map[string]any{"name": request.Name, "tags": request.Tags.Tags})
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, "Could not prepare the user request.")
 		return

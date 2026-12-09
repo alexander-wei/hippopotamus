@@ -77,13 +77,18 @@ func (this *Controller) AllowSession(c *gin.Context) {
 
 func (this *Controller) CreateMatch(c *gin.Context) {
 	match := new(MatchModel)
-
-	func() {
-		if err := c.ShouldBindJSON(match); err != nil {
-			panic(err)
-		}
-	}()
-	this.Db.Create(match)
+	if err := c.ShouldBindJSON(match); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid match"})
+		return
+	}
+	if err := match.Tags.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := this.Db.Create(match).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create match"})
+		return
+	}
 
 	c.String(http.StatusOK, "OK")
 }
