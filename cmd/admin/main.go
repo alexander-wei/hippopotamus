@@ -254,6 +254,13 @@ func (s *adminServer) router() *gin.Engine {
 	router.POST("/api/matches", s.requireAdminSession(), s.createMatchRule)
 	router.PUT("/api/matches/:id", s.requireAdminSession(), s.updateMatchRule)
 	router.DELETE("/api/matches/:id", s.requireAdminSession(), s.deleteMatchRule)
+	router.GET("/api/sessions", s.requireAdminSession(), s.listSessions)
+	router.GET("/api/sessions/:uuid", s.requireAdminSession(), s.getSession)
+	router.PUT("/api/sessions/:uuid/tags", s.requireAdminSession(), s.updateSessionTags)
+	router.POST("/api/sessions/:uuid/release", s.requireAdminSession(), s.releaseSession)
+	router.GET("/api/quarantines", s.requireAdminSession(), s.listQuarantines)
+	router.GET("/api/quarantines/:id", s.requireAdminSession(), s.getQuarantine)
+	router.PUT("/api/quarantines/:id/tags", s.requireAdminSession(), s.updateQuarantineTags)
 	router.POST("/api/users", s.requireAdminSession(), s.createUser)
 	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.
