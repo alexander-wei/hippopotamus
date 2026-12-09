@@ -250,7 +250,7 @@ func (s *adminServer) router() *gin.Engine {
 	router.PUT("/api/users/:name/tags", s.requireAdminSession(), s.forwardManagement)
 	router.DELETE("/api/users/:name", s.requireAdminSession(), s.forwardManagement)
 	router.GET("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
-	router.POST("/api/users/:name/totp/reset", s.requireAdminSession(), s.forwardManagement)
+	router.POST("/api/users/:name/totp/reset", s.requireAdminSession(), s.resetTOTP)
 	router.DELETE("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
 	router.GET("/api/matches", s.requireAdminSession(), s.listMatchRules)
 	router.GET("/api/matches/:id", s.requireAdminSession(), s.getMatchRule)
@@ -428,6 +428,47 @@ func (s *adminServer) callEnrollment(c *gin.Context, method, path string, body [
 	return response
 }
 
+func setupResponseWithQRCode(body io.Reader) (setupResponse, error) {
+	var setup setupResponse
+	if err := json.NewDecoder(io.LimitReader(body, maxResponseBody)).Decode(&setup); err != nil ||
+		strings.TrimSpace(setup.Name) == "" || setup.Secret == "" || setup.OTPAuthURL == "" {
+		return setup, errors.New("The application API returned incomplete authenticator setup material.")
+	}
+	qrCodePNG, err := makeQRCodePNG(setup.OTPAuthURL)
+	if err != nil {
+		return setup, errors.New("The application API returned an invalid authenticator setup URI.")
+	}
+	setup.QRCodePNG = qrCodePNG
+	return setup, nil
+}
+
+func (s *adminServer) resetTOTP(c *gin.Context) {
+	request := c.Request.Clone(c.Request.Context())
+	request.RequestURI = ""
+	request.URL = new(url.URL)
+	*request.URL = *c.Request.URL
+	request.URL.Path = strings.TrimPrefix(request.URL.Path, "/api")
+	request.URL.RawPath = strings.TrimPrefix(request.URL.RawPath, "/api")
+	response := httptest.NewRecorder()
+	s.enrollment.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		for name, values := range response.Header() {
+			for _, value := range values {
+				c.Writer.Header().Add(name, value)
+			}
+		}
+		c.Data(response.Code, response.Header().Get("Content-Type"), response.Body.Bytes())
+		return
+	}
+	setup, err := setupResponseWithQRCode(response.Body)
+	if err != nil {
+		writeError(c, http.StatusBadGateway, err.Error())
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(response.Code, setup)
+}
+
 func (s *adminServer) createUser(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBody)
 	var request struct {
@@ -461,18 +502,11 @@ func (s *adminServer) createUser(c *gin.Context) {
 		return
 	}
 
-	var setup setupResponse
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxResponseBody)).Decode(&setup); err != nil ||
-		strings.TrimSpace(setup.Name) == "" || setup.Secret == "" || setup.OTPAuthURL == "" {
-		writeError(c, http.StatusBadGateway, "The application API returned incomplete authenticator setup material.")
-		return
-	}
-	qrCodePNG, err := makeQRCodePNG(setup.OTPAuthURL)
+	setup, err := setupResponseWithQRCode(response.Body)
 	if err != nil {
-		writeError(c, http.StatusBadGateway, "The application API returned an invalid authenticator setup URI.")
+		writeError(c, http.StatusBadGateway, err.Error())
 		return
 	}
-	setup.QRCodePNG = qrCodePNG
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, setup)
 }
