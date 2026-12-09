@@ -94,6 +94,39 @@ func (this *Controller) GetUser(c *gin.Context) {
 	c.JSON(http.StatusOK, safeUserResponse(*user))
 }
 
+// UpdateUserTags replaces a user's shared administrative tags without exposing TOTP material.
+func (this *Controller) UpdateUserTags(c *gin.Context) {
+	name, ok := userNameParam(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	var request struct {
+		Tags *[]common.Tag `json:"tags"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil || request.Tags == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provide a tags array"})
+		return
+	}
+	if err := (common.Tags{Tags: *request.Tags}).Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user tags: " + err.Error()})
+		return
+	}
+	user, ok := this.loadUser(c, name)
+	if !ok {
+		return
+	}
+	user.Tags.Tags = *request.Tags
+	if user.Tags.Tags == nil {
+		user.Tags.Tags = make([]common.Tag, 0)
+	}
+	if err := this.Db.Model(user).Select("Tags").Updates(user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update user tags"})
+		return
+	}
+	c.JSON(http.StatusOK, safeUserResponse(*user))
+}
+
 // DeleteUser removes a user account and its TOTP enrollment.
 func (this *Controller) DeleteUser(c *gin.Context) {
 	name, ok := userNameParam(c)

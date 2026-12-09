@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -223,6 +224,7 @@ func newEnrollmentRouter(session util.Session) *gin.Engine {
 	userC := users.Controller{Session: session}
 	router.GET("/users", userC.ListUsers)
 	router.GET("/users/:name", userC.GetUser)
+	router.PUT("/users/:name/tags", userC.UpdateUserTags)
 	router.DELETE("/users/:name", userC.DeleteUser)
 	router.GET("/users/:name/totp", userC.GetTOTPStatus)
 	router.POST("/users/:name/totp/reset", userC.ResetTOTP)
@@ -245,6 +247,7 @@ func (s *adminServer) router() *gin.Engine {
 	})
 	router.GET("/api/users", s.requireAdminSession(), s.forwardManagement)
 	router.GET("/api/users/:name", s.requireAdminSession(), s.forwardManagement)
+	router.PUT("/api/users/:name/tags", s.requireAdminSession(), s.forwardManagement)
 	router.DELETE("/api/users/:name", s.requireAdminSession(), s.forwardManagement)
 	router.GET("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
 	router.POST("/api/users/:name/totp/reset", s.requireAdminSession(), s.forwardManagement)
@@ -587,119 +590,5 @@ const loginPage = `<!doctype html>
 </body>
 </html>`
 
-const adminPage = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hippopotamus · Admin</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <script>
-    async function api(path, body) {
-      const response = await fetch(path, {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(body)
-      });
-      let data;
-      try { data = await response.json(); } catch (_) { data = {}; }
-      if (!response.ok) throw new Error(data.error || "The request failed. Please try again.");
-      return data;
-    }
-
-    function showError(element, message) {
-      element.textContent = message;
-      element.classList.remove("d-none");
-    }
-
-    document.addEventListener("DOMContentLoaded", () => {
-      const createForm = document.getElementById("create-form");
-      const verifyForm = document.getElementById("verify-form");
-      const error = document.getElementById("error");
-      const setup = document.getElementById("setup");
-      const complete = document.getElementById("complete");
-      const nameInput = document.getElementById("name");
-      const codeInput = document.getElementById("code");
-      let enrolledName = "";
-
-      document.getElementById("logout-button").addEventListener("click", async () => {
-        await fetch("/api/logout", {method: "POST"});
-        window.location.assign("/login");
-      });
-
-      createForm.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        error.classList.add("d-none");
-        const button = createForm.querySelector("button");
-        button.disabled = true;
-        try {
-          const result = await api("/api/users", {name: nameInput.value});
-          enrolledName = result.name;
-          document.getElementById("setup-name").textContent = result.name;
-          document.getElementById("setup-secret").textContent = result.secret;
-          document.getElementById("setup-uri").textContent = result.otpauth_url;
-          document.getElementById("setup-qr").src = "data:image/png;base64," + result.qr_code_png;
-          setup.classList.remove("d-none");
-          createForm.classList.add("d-none");
-          codeInput.focus();
-        } catch (err) {
-          showError(error, err.message);
-        } finally {
-          button.disabled = false;
-        }
-      });
-
-      verifyForm.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        error.classList.add("d-none");
-        const button = verifyForm.querySelector("button");
-        button.disabled = true;
-        try {
-          await api("/api/users/" + encodeURIComponent(enrolledName) + "/totp/verify", {code: codeInput.value});
-          setup.classList.add("d-none");
-          document.getElementById("setup-secret").textContent = "";
-          document.getElementById("setup-uri").textContent = "";
-          document.getElementById("setup-qr").removeAttribute("src");
-          complete.textContent = "TOTP enrollment is complete for " + enrolledName + ".";
-          complete.classList.remove("d-none");
-        } catch (err) {
-          showError(error, err.message);
-        } finally {
-          button.disabled = false;
-        }
-      });
-    });
-  </script>
-</head>
-<body>
-  <main class="container py-5" style="max-width: 42rem">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-      <h1 class="h2 mb-0">Admin · Enroll a user</h1>
-      <button id="logout-button" class="btn btn-outline-secondary" type="button">Log out</button>
-    </div>
-    <div id="error" class="alert alert-danger d-none" role="alert"></div>
-    <div id="complete" class="alert alert-success d-none" role="status"></div>
-    <form id="create-form" class="card card-body">
-      <label for="name" class="form-label">Username</label>
-      <input id="name" name="name" class="form-control mb-3" required autocomplete="off">
-      <button class="btn btn-primary" type="submit">Create user</button>
-    </form>
-    <section id="setup" class="card card-body mt-4 d-none" aria-live="polite">
-      <h2 class="h5">Set up an authenticator for <span id="setup-name"></span></h2>
-      <p>Scan this QR code with your authenticator, or enter the secret manually. Keep this setup material private.</p>
-      <img id="setup-qr" class="img-fluid mb-3" width="200" height="200" alt="Authenticator setup QR code">
-      <dl>
-        <dt>Authenticator URI</dt>
-        <dd id="setup-uri" class="font-monospace text-break"></dd>
-        <dt>Secret</dt>
-        <dd id="setup-secret" class="font-monospace"></dd>
-      </dl>
-      <form id="verify-form">
-        <label for="code" class="form-label">Current authenticator code</label>
-        <input id="code" name="code" class="form-control mb-3" inputmode="numeric" autocomplete="one-time-code" required>
-        <button class="btn btn-success" type="submit">Verify and finish</button>
-      </form>
-    </section>
-  </main>
-</body>
-</html>`
+//go:embed dashboard.html
+var adminPage string
