@@ -1,19 +1,34 @@
-## Hippopotamus
+# Hippopotamus
 
 Middleware, models, and application utilities are in the root.
 
-### Start the application and admin UI
+## Start the application and admin CMS
 
-Run the admin command to start the complete application API and user-provisioning UI in one process:
+The admin command starts the application API and authenticated CMS in one process:
 
 ```sh
-go run ./cmd/admin --listen 127.0.0.1:8081 --db ./hippopotamus.db
+go run ./cmd/admin --listen 127.0.0.1:8081 --db ./hippopotamus.db --admin-password 'choose-a-strong-password'
 ```
 
-Open http://127.0.0.1:8081 to create a user and enroll an authenticator. The page displays a scannable QR code along with the one-time authenticator URI and secret after user creation, then reports completion only when the application accepts the current code. The same server exposes the application API routes, including quarantine, users, and TOTP endpoints; a separately started shell/API server is not required.
+The `--admin-password` option is required and must not be blank. The listener defaults to `127.0.0.1:8081`; `--listen` accepts a host and port. The database defaults to `./hippopotamus.db`, shared by the admin and shell commands. Set `SQLITE_DB_PATH` to choose another default database path; `--db` overrides it.
 
-The SQLite database path defaults to `./hippopotamus.db`, shared by the admin and shell commands. Set `SQLITE_DB_PATH` to use another path; the admin command's `--db` flag overrides it. The application database is initialized and migrated on startup without deleting existing user or TOTP enrollment data.
+Open <http://127.0.0.1:8081> and enter the configured admin password. A successful login sets an HttpOnly, SameSite=Strict session cookie with a 12-hour lifetime. Choose **Log out** to revoke the server-side session; an expired session sends the browser back to login. Management APIs require this session and do not fall back to the public application routes.
 
-The admin UI has no separate login. Keep it bound to loopback unless it is placed behind an authenticated, trusted access boundary. Treat the setup URI and secret as private enrollment material.
+The password is supplied as a command-line argument and is never logged. Keep it out of shared shell history and restrict access to process arguments on the host. The service binds to loopback by default. If exposing it through a reverse proxy, use HTTPS so the session cookie is marked Secure, and configure the proxy to set `X-Forwarded-Proto: https`.
 
-The quarantiner listener tries the first available port in the inclusive range configured by `HIPPO_QUARANTINE_PORT_START` and `HIPPO_QUARANTINE_PORT_END`. The defaults are `49152` and `65535`; set both to limit the range. Invalid ranges and exhausted ranges are reported as startup errors.
+## CMS workflows
+
+The dashboard navigation provides the following workflows:
+
+- **Users & TOTP:** create a user, search and inspect users, edit tags, reset or revoke an authenticator, and delete users. Creating a user starts enrollment. The QR code, authenticator URI, and secret are presented only in that one-time enrollment/reset flow. Scan or enter the setup material, submit the current authenticator code to verify enrollment, and close the setup dialog to clear the displayed setup material. A reset immediately invalidates the previous authenticator.
+- **Match rules:** create, inspect, edit, and delete regular-expression match rules. The server validates patterns before saving. Use **Edit tags** to manage the rule's shared key/value tags.
+- **Sessions:** browse paginated session records, inspect command details, filter by UUID or tags, edit tags, and explicitly confirm a quarantine-release action. Sessions are operational records; the CMS does not create them.
+- **Quarantines:** browse paginated quarantine records and their session/match details, filter by session UUID or tags, edit tags, and release the associated session after confirmation.
+
+Tag editors accept key/value pairs, reject blank or duplicate keys, and allow clearing all tags. API and validation errors appear in the dashboard. Deleting users or rules, resetting/revoking TOTP, and releasing a session require an explicit confirmation.
+
+The admin service initializes and migrates the SQLite database on startup without deleting existing user or TOTP enrollment data. A separately started shell/API server is not required to use the CMS. Application routes that remain public are separate from the admin-only management routes.
+
+## Quarantiner listener
+
+The quarantiner listener tries the first available port in the inclusive range configured by `HIPPO_QUARANTINE_PORT_START` and `HIPPO_QUARANTINE_PORT_END`. Defaults are `49152` and `65535`; set both to limit the range. Invalid ranges and exhausted ranges are reported as startup errors.

@@ -2,9 +2,9 @@ name: Go
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'issue-*']
   push:
-    branches: [main]
+    branches: [main, 'issue-*']
 
 permissions:
   contents: read

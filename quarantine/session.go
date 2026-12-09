@@ -3,6 +3,7 @@ package quarantine
 
 import (
 	"hippopotamus"
+	"hippopotamus/common"
 	"uuid"
 
 	"gorm.io/gorm"
@@ -10,6 +11,7 @@ import (
 
 type SessionModel struct {
 	gorm.Model
+	common.Tags
 	Uuid         string `uri:"uuid" binding:"required,uuid"`
 	util.Command `embedding:"json"`
 }
