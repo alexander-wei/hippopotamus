@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	util "hippopotamus"
+	"hippopotamus/security"
 	"hippopotamus/users"
 	"net"
 	"net/http"
@@ -49,6 +50,7 @@ func NewApplicationRouter(session util.Session) *gin.Engine {
 
 func newApplicationRouter(controller Controller, session util.Session) *gin.Engine {
 	app := gin.Default()
+	protection := security.NewProtection(security.DefaultConfig())
 	app.POST("/matches", controller.CreateMatch)
 	app.GET("/matches", controller.GetMatches)
 
@@ -57,14 +59,14 @@ func newApplicationRouter(controller Controller, session util.Session) *gin.Engi
 
 	app.GET("/sessions/:uuid", controller.GetSession)
 	app.GET("/sessions/:uuid/release", controller.ReleaseSessionFlow)
-	app.GET("/sessions/:uuid/allow", users.TotpMiddleware(session.Db), controller.AllowSession)
+	app.GET("/sessions/:uuid/allow", protection.Middleware(), users.TotpMiddleware(session.Db), controller.AllowSession)
 
 	app.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "OK")
 	}) //}
 
 	userC := users.Controller{Session: session}
-	app.GET("/secure", users.TotpMiddleware(session.Db), userC.SecureRoute)
+	app.GET("/secure", protection.Middleware(), users.TotpMiddleware(session.Db), userC.SecureRoute)
 
 	return app
 }

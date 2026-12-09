@@ -30,6 +30,7 @@ import (
 	util "hippopotamus"
 	"hippopotamus/common"
 	"hippopotamus/quarantine"
+	"hippopotamus/security"
 	"hippopotamus/users"
 
 	"github.com/gin-gonic/gin"
@@ -237,8 +238,9 @@ func newEnrollmentRouter(session util.Session) *gin.Engine {
 
 func (s *adminServer) router() *gin.Engine {
 	router := s.application
+	protection := security.NewProtection(security.DefaultConfig())
 	router.GET("/login", s.loginPage)
-	router.POST("/api/login", s.login)
+	router.POST("/api/login", protection.Middleware(), s.login)
 	router.POST("/api/logout", s.logout)
 	router.GET("/", s.requireAdminSession(), func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -265,10 +267,10 @@ func (s *adminServer) router() *gin.Engine {
 	router.GET("/api/quarantines/:id", s.requireAdminSession(), s.getQuarantine)
 	router.PUT("/api/quarantines/:id/tags", s.requireAdminSession(), s.updateQuarantineTags)
 	router.POST("/api/users", s.requireAdminSession(), s.createUser)
-	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), s.verifyTOTP)
+	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), protection.Middleware(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.
 	router.POST("/users", s.requireAdminSession(), s.forwardEnrollment)
-	router.POST("/users/:name/totp/verify", s.requireAdminSession(), s.forwardEnrollment)
+	router.POST("/users/:name/totp/verify", s.requireAdminSession(), protection.Middleware(), s.forwardEnrollment)
 	router.POST("/totp", s.requireAdminSession(), s.forwardEnrollment)
 	return router
 }
