@@ -54,6 +54,7 @@ type adminOptions struct {
 type adminServer struct {
 	application *gin.Engine
 	enrollment  *gin.Engine
+	db          *gorm.DB
 	password    string
 	sessionsMu  sync.Mutex
 	sessions    map[string]time.Time
@@ -125,7 +126,7 @@ func run(args []string) error {
 	gin.SetMode(gin.ReleaseMode)
 	session := util.Session{Db: db, Logger: slog.Default()}
 	application := newAdminApplicationRouter(session)
-	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), password: options.adminPassword}
+	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, password: options.adminPassword}
 	router := server.router()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -248,6 +249,11 @@ func (s *adminServer) router() *gin.Engine {
 	router.GET("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
 	router.POST("/api/users/:name/totp/reset", s.requireAdminSession(), s.forwardManagement)
 	router.DELETE("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
+	router.GET("/api/matches", s.requireAdminSession(), s.listMatchRules)
+	router.GET("/api/matches/:id", s.requireAdminSession(), s.getMatchRule)
+	router.POST("/api/matches", s.requireAdminSession(), s.createMatchRule)
+	router.PUT("/api/matches/:id", s.requireAdminSession(), s.updateMatchRule)
+	router.DELETE("/api/matches/:id", s.requireAdminSession(), s.deleteMatchRule)
 	router.POST("/api/users", s.requireAdminSession(), s.createUser)
 	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.
