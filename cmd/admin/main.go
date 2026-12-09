@@ -4,6 +4,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,15 +40,22 @@ import (
 const (
 	maxRequestBody  = 1 << 20
 	maxResponseBody = 64 << 10
+	adminCookieName = "hippo_admin_session"
+	adminSessionTTL = 12 * time.Hour
 )
 
 type adminOptions struct {
-	listenAddr string
-	dbPath     string
+	listenAddr    string
+	dbPath        string
+	adminPassword string
 }
 
 type adminServer struct {
 	application *gin.Engine
+	enrollment  *gin.Engine
+	password    string
+	sessionsMu  sync.Mutex
+	sessions    map[string]time.Time
 }
 
 type setupResponse struct {
@@ -70,6 +81,7 @@ func parseOptions(args []string) (adminOptions, error) {
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", envOrDefault("HIPPO_ADMIN_ADDR", "127.0.0.1:8081"), "application and admin service listen address")
 	dbPath := flags.String("db", util.DatabasePathFromEnv(), "SQLite database path")
+	adminPassword := flags.String("admin-password", "", "required password for the admin UI")
 	if err := flags.Parse(args); err != nil {
 		return adminOptions{}, fmt.Errorf("parse arguments: %w", err)
 	}
@@ -82,7 +94,10 @@ func parseOptions(args []string) (adminOptions, error) {
 	if strings.TrimSpace(*dbPath) == "" {
 		return adminOptions{}, errors.New("--db must be a non-empty SQLite database path")
 	}
-	return adminOptions{listenAddr: *listenAddr, dbPath: *dbPath}, nil
+	if strings.TrimSpace(*adminPassword) == "" {
+		return adminOptions{}, errors.New("--admin-password is required and must not be blank")
+	}
+	return adminOptions{listenAddr: *listenAddr, dbPath: *dbPath, adminPassword: *adminPassword}, nil
 }
 
 func run(args []string) error {
@@ -108,7 +123,7 @@ func run(args []string) error {
 	gin.SetMode(gin.ReleaseMode)
 	session := util.Session{Db: db, Logger: slog.Default()}
 	application := newAdminApplicationRouter(session)
-	server := &adminServer{application: application}
+	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), password: options.adminPassword}
 	router := server.router()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -197,28 +212,160 @@ func envOrDefault(name, fallback string) string {
 }
 
 func newAdminApplicationRouter(session util.Session) *gin.Engine {
-	router := quarantine.NewApplicationRouter(session)
+	return quarantine.NewApplicationRouter(session)
+}
+
+func newEnrollmentRouter(session util.Session) *gin.Engine {
+	router := gin.New()
 	userC := users.Controller{Session: session}
 	router.POST("/users", userC.NewUser)
 	router.POST("/users/:name/totp/verify", userC.VerifyTOTP)
-	// Keep the original enrollment path available for existing admin clients.
 	router.POST("/totp", userC.NewUser)
 	return router
 }
 
 func (s *adminServer) router() *gin.Engine {
 	router := s.application
-	router.GET("/", func(c *gin.Context) {
+	router.GET("/login", s.loginPage)
+	router.POST("/api/login", s.login)
+	router.POST("/api/logout", s.logout)
+	router.GET("/", s.requireAdminSession(), func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(adminPage))
 	})
-	router.POST("/api/users", s.createUser)
-	router.POST("/api/users/:name/totp/verify", s.verifyTOTP)
+	router.POST("/api/users", s.requireAdminSession(), s.createUser)
+	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), s.verifyTOTP)
+	// Preserve the original enrollment API for authenticated admin clients.
+	router.POST("/users", s.requireAdminSession(), s.forwardEnrollment)
+	router.POST("/users/:name/totp/verify", s.requireAdminSession(), s.forwardEnrollment)
+	router.POST("/totp", s.requireAdminSession(), s.forwardEnrollment)
 	return router
 }
 
-func (s *adminServer) callApplication(c *gin.Context, method, path string, body []byte) *httptest.ResponseRecorder {
+func (s *adminServer) loginPage(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Content-Security-Policy", "default-src 'self'; style-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(loginPage))
+}
+
+func (s *adminServer) login(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBody)
+	var request struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(c.Request.Body).Decode(&request); err != nil || !s.passwordMatches(request.Password) {
+		writeError(c, http.StatusUnauthorized, "Invalid admin password.")
+		return
+	}
+	token, expiresAt, err := s.newAdminSession()
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "Could not start an admin session.")
+		return
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: adminCookieName, Value: token, Path: "/", Expires: expiresAt,
+		MaxAge: int(adminSessionTTL / time.Second), HttpOnly: true, Secure: requestIsSecure(c.Request), SameSite: http.SameSiteStrictMode,
+	})
+	c.Status(http.StatusNoContent)
+}
+
+func (s *adminServer) logout(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if cookie, err := c.Request.Cookie(adminCookieName); err == nil {
+		s.sessionsMu.Lock()
+		delete(s.sessions, cookie.Value)
+		s.sessionsMu.Unlock()
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: adminCookieName, Value: "", Path: "/", Expires: time.Unix(1, 0), MaxAge: -1,
+		HttpOnly: true, Secure: requestIsSecure(c.Request), SameSite: http.SameSiteStrictMode,
+	})
+	c.Status(http.StatusNoContent)
+}
+
+func (s *adminServer) passwordMatches(password string) bool {
+	configured := sha256.Sum256([]byte(s.password))
+	provided := sha256.Sum256([]byte(password))
+	return subtle.ConstantTimeCompare(configured[:], provided[:]) == 1
+}
+
+func (s *adminServer) newAdminSession() (string, time.Time, error) {
+	var randomToken [32]byte
+	if _, err := rand.Read(randomToken[:]); err != nil {
+		return "", time.Time{}, err
+	}
+	token := base64.RawURLEncoding.EncodeToString(randomToken[:])
+	expiresAt := time.Now().Add(adminSessionTTL)
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if s.sessions == nil {
+		s.sessions = make(map[string]time.Time)
+	}
+	now := time.Now()
+	for existing, expiry := range s.sessions {
+		if !expiry.After(now) {
+			delete(s.sessions, existing)
+		}
+	}
+	s.sessions[token] = expiresAt
+	return token, expiresAt, nil
+}
+
+func (s *adminServer) hasAdminSession(request *http.Request) bool {
+	cookie, err := request.Cookie(adminCookieName)
+	if err != nil || cookie.Value == "" {
+		return false
+	}
+	now := time.Now()
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	expiresAt, ok := s.sessions[cookie.Value]
+	if !ok {
+		return false
+	}
+	if !expiresAt.After(now) {
+		delete(s.sessions, cookie.Value)
+		return false
+	}
+	return true
+}
+
+func (s *adminServer) requireAdminSession() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if !s.hasAdminSession(c.Request) {
+			if strings.HasPrefix(c.Request.URL.Path, "/api/") || c.Request.URL.Path == "/users" || strings.HasPrefix(c.Request.URL.Path, "/users/") || c.Request.URL.Path == "/totp" {
+				writeError(c, http.StatusUnauthorized, "Admin login required.")
+			} else {
+				c.Redirect(http.StatusFound, "/login")
+			}
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+func requestIsSecure(request *http.Request) bool {
+	return request.TLS != nil || strings.EqualFold(request.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func (s *adminServer) forwardEnrollment(c *gin.Context) {
+	request := c.Request.Clone(c.Request.Context())
+	request.RequestURI = ""
+	response := httptest.NewRecorder()
+	s.enrollment.ServeHTTP(response, request)
+	for name, values := range response.Header() {
+		for _, value := range values {
+			c.Writer.Header().Add(name, value)
+		}
+	}
+	c.Data(response.Code, response.Header().Get("Content-Type"), response.Body.Bytes())
+}
+
+func (s *adminServer) callEnrollment(c *gin.Context, method, path string, body []byte) *httptest.ResponseRecorder {
 	request := c.Request.Clone(c.Request.Context())
 	request.Method = method
 	request.URL = &url.URL{Path: path}
@@ -228,7 +375,7 @@ func (s *adminServer) callApplication(c *gin.Context, method, path string, body 
 	request.Header = c.Request.Header.Clone()
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
-	s.application.ServeHTTP(response, request)
+	s.enrollment.ServeHTTP(response, request)
 	return response
 }
 
@@ -247,7 +394,7 @@ func (s *adminServer) createUser(c *gin.Context) {
 		writeError(c, http.StatusInternalServerError, "Could not prepare the user request.")
 		return
 	}
-	response := s.callApplication(c, http.MethodPost, "/users", body)
+	response := s.callEnrollment(c, http.MethodPost, "/users", body)
 	if response.Code != http.StatusCreated {
 		switch response.Code {
 		case http.StatusBadRequest:
@@ -312,7 +459,7 @@ func (s *adminServer) verifyTOTP(c *gin.Context) {
 		return
 	}
 	path := "/users/" + url.PathEscape(name) + "/totp/verify"
-	response := s.callApplication(c, http.MethodPost, path, body)
+	response := s.callEnrollment(c, http.MethodPost, path, body)
 	switch response.Code {
 	case http.StatusOK:
 		var result struct {
@@ -341,6 +488,53 @@ func writeError(c *gin.Context, status int, message string) {
 	c.Header("Cache-Control", "no-store")
 	c.JSON(status, errorResponse{Error: message})
 }
+
+const loginPage = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hippopotamus · Admin login</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script>
+    document.addEventListener("DOMContentLoaded", () => {
+      const form = document.getElementById("login-form");
+      const error = document.getElementById("error");
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        error.classList.add("d-none");
+        const button = form.querySelector("button");
+        button.disabled = true;
+        try {
+          const response = await fetch("/api/login", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({password: document.getElementById("password").value})
+          });
+          if (!response.ok) throw new Error("The password was not accepted.");
+          window.location.assign("/");
+        } catch (err) {
+          error.textContent = err.message;
+          error.classList.remove("d-none");
+        } finally {
+          button.disabled = false;
+        }
+      });
+    });
+  </script>
+</head>
+<body>
+  <main class="container py-5" style="max-width: 32rem">
+    <h1 class="h2 mb-4">Admin login</h1>
+    <div id="error" class="alert alert-danger d-none" role="alert"></div>
+    <form id="login-form" class="card card-body">
+      <label for="password" class="form-label">Admin password</label>
+      <input id="password" name="password" type="password" class="form-control mb-3" autocomplete="current-password" required>
+      <button class="btn btn-primary" type="submit">Log in</button>
+    </form>
+  </main>
+</body>
+</html>`
 
 const adminPage = `<!doctype html>
 <html lang="en">
@@ -376,6 +570,11 @@ const adminPage = `<!doctype html>
       const nameInput = document.getElementById("name");
       const codeInput = document.getElementById("code");
       let enrolledName = "";
+
+      document.getElementById("logout-button").addEventListener("click", async () => {
+        await fetch("/api/logout", {method: "POST"});
+        window.location.assign("/login");
+      });
 
       createForm.addEventListener("submit", async (event) => {
         event.preventDefault();
@@ -423,7 +622,10 @@ const adminPage = `<!doctype html>
 </head>
 <body>
   <main class="container py-5" style="max-width: 42rem">
-    <h1 class="h2 mb-4">Admin · Enroll a user</h1>
+    <div class="d-flex justify-content-between align-items-center mb-4">
+      <h1 class="h2 mb-0">Admin · Enroll a user</h1>
+      <button id="logout-button" class="btn btn-outline-secondary" type="button">Log out</button>
+    </div>
     <div id="error" class="alert alert-danger d-none" role="alert"></div>
     <div id="complete" class="alert alert-success d-none" role="status"></div>
     <form id="create-form" class="card card-body">
