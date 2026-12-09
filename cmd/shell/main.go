@@ -33,7 +33,7 @@ func main() {
 		panic("failed to connect database")
 	}()
 
-	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &users.UserModel{}); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}); err != nil {
 		logger.Error("Could not migrate database")
 		panic(err)
 	}

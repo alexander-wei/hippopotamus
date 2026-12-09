@@ -27,6 +27,8 @@ The dashboard navigation provides the following workflows:
 
 Tag editors accept key/value pairs, reject blank or duplicate keys, and allow clearing all tags. API and validation errors appear in the dashboard. Deleting users or rules, resetting/revoking TOTP, and releasing a session require an explicit confirmation.
 
+The authenticated `/api/quarantine-webhook` API manages the single quarantine notification destination. `GET` returns `configured`, `endpoint_url`, and a `headers` object (empty values when not configured); `POST` creates it and `PUT` creates or replaces it. Send JSON such as `{"endpoint_url":"https://example.com/hook","headers":{"Authorization":"Bearer …","X-Source":"hippopotamus"}}`. URLs must be absolute HTTP(S) URLs without credentials or fragments; header names and values are validated. Header values are only available on authenticated responses and are not written to application logs.
+
 The admin service initializes and migrates the SQLite database on startup without deleting existing user or TOTP enrollment data. A separately started shell/API server is not required to use the CMS. Application routes that remain public are separate from the admin-only management routes.
 
 ## Quarantiner listener
