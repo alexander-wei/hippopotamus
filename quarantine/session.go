@@ -2,6 +2,8 @@
 package quarantine
 
 import (
+	"log/slog"
+
 	"hippopotamus"
 	"hippopotamus/common"
 	"uuid"
@@ -33,10 +35,17 @@ func NewSessionUoW(session *util.Session, command util.Command) *SessionModel {
 	matched := command.Matches(matches)
 
 	if len(matched) > 0 {
-		session.Db.Create(&QuarantineModel{
+		quarantined := &QuarantineModel{
 			Match:     []MatchModel{}, // TODO
 			SessionID: record.ID,
-		})
+		}
+		if err := session.Db.Create(quarantined).Error; err == nil {
+			go sendQuarantineWebhook(*session, record)
+		} else if session.Logger != nil {
+			session.Logger.Error("Could not persist quarantine", "error", err)
+		} else {
+			slog.Error("Could not persist quarantine", "error", err)
+		}
 	}
 	return record
 }
