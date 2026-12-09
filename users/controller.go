@@ -16,7 +16,161 @@ type Controller struct {
 	util.Session
 }
 
+// UserResponse is the safe administrative representation of a user. TOTP
+// secrets are intentionally absent except from one-time setup responses.
+type UserResponse struct {
+	ID       uint         `json:"id"`
+	Name     string       `json:"name"`
+	Tags     []common.Tag `json:"tags"`
+	Enrolled bool         `json:"enrolled"`
+}
+
+type totpSetupResponse struct {
+	Name       string       `json:"name"`
+	Tags       []common.Tag `json:"tags"`
+	Enrolled   bool         `json:"enrolled"`
+	Secret     string       `json:"secret"`
+	OTPAuthURL string       `json:"otpauth_url"`
+}
+
+func safeUserResponse(user UserModel) UserResponse {
+	tags := user.Tags.Tags
+	if tags == nil {
+		tags = []common.Tag{}
+	}
+	return UserResponse{ID: user.ID, Name: user.Name, Tags: tags, Enrolled: user.TOTPEnrolled}
+}
+
+func userNameParam(c *gin.Context) (string, bool) {
+	name := strings.TrimSpace(c.Param("name"))
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provide a user name"})
+		return "", false
+	}
+	return name, true
+}
+
+func (this *Controller) loadUser(c *gin.Context, name string) (*UserModel, bool) {
+	var user UserModel
+	if err := this.Db.Where("name = ?", name).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load user"})
+		}
+		return nil, false
+	}
+	return &user, true
+}
+
+// ListUsers returns users ordered by name. The optional search query matches usernames.
+func (this *Controller) ListUsers(c *gin.Context) {
+	var users []UserModel
+	query := this.Db.Order("name ASC")
+	if search := strings.TrimSpace(c.Query("search")); search != "" {
+		query = query.Where("name LIKE ?", "%"+search+"%")
+	}
+	if err := query.Find(&users).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list users"})
+		return
+	}
+	response := make([]UserResponse, 0, len(users))
+	for _, user := range users {
+		response = append(response, safeUserResponse(user))
+	}
+	c.JSON(http.StatusOK, response)
+}
+
+// GetUser returns one user's public administrative record without its TOTP key.
+func (this *Controller) GetUser(c *gin.Context) {
+	name, ok := userNameParam(c)
+	if !ok {
+		return
+	}
+	user, ok := this.loadUser(c, name)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, safeUserResponse(*user))
+}
+
+// DeleteUser removes a user account and its TOTP enrollment.
+func (this *Controller) DeleteUser(c *gin.Context) {
+	name, ok := userNameParam(c)
+	if !ok {
+		return
+	}
+	user, ok := this.loadUser(c, name)
+	if !ok {
+		return
+	}
+	if err := this.Db.Delete(user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not remove user"})
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// GetTOTPStatus exposes only the enrollment state, never the stored secret.
+func (this *Controller) GetTOTPStatus(c *gin.Context) {
+	name, ok := userNameParam(c)
+	if !ok {
+		return
+	}
+	user, ok := this.loadUser(c, name)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"name": user.Name, "enrolled": user.TOTPEnrolled})
+}
+
+// ResetTOTP replaces the old authenticator immediately and returns new setup
+// material only in this no-store response. Verification is required to enroll.
+func (this *Controller) ResetTOTP(c *gin.Context) {
+	name, ok := userNameParam(c)
+	if !ok {
+		return
+	}
+	user, ok := this.loadUser(c, name)
+	if !ok {
+		return
+	}
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "hippo", AccountName: user.Name})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create TOTP setup"})
+		return
+	}
+	if err := this.Db.Model(user).Updates(map[string]any{"totp_secret": key.Secret(), "totp_enrolled": false}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not reset TOTP enrollment"})
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, totpSetupResponse{
+		Name: user.Name, Tags: safeUserResponse(*user).Tags, Enrolled: false,
+		Secret: key.Secret(), OTPAuthURL: key.URL(),
+	})
+}
+
+// RevokeTOTP clears the current key and enrollment without returning setup
+// material. An administrator can use ResetTOTP to begin a new enrollment.
+func (this *Controller) RevokeTOTP(c *gin.Context) {
+	name, ok := userNameParam(c)
+	if !ok {
+		return
+	}
+	user, ok := this.loadUser(c, name)
+	if !ok {
+		return
+	}
+	if err := this.Db.Model(user).Updates(map[string]any{"totp_secret": "", "totp_enrolled": false}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not revoke TOTP enrollment"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"name": user.Name, "enrolled": false})
+}
+
 func (this *Controller) NewUser(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	var request struct {
 		Name string `json:"name" binding:"required"`
 		common.Tags
@@ -61,11 +215,9 @@ func (this *Controller) NewUser(c *gin.Context) {
 	}
 
 	// Setup material is returned only in this one-time enrollment response.
-	c.JSON(http.StatusCreated, gin.H{
-		"name":        user.Name,
-		"tags":        user.Tags.Tags,
-		"secret":      key.Secret(),
-		"otpauth_url": key.URL(),
+	c.JSON(http.StatusCreated, totpSetupResponse{
+		Name: user.Name, Tags: user.Tags.Tags, Enrolled: false,
+		Secret: key.Secret(), OTPAuthURL: key.URL(),
 	})
 }
 

@@ -261,6 +261,12 @@ func TestAdminRoutesRequireSessionAndLogoutRevokesIt(t *testing.T) {
 		want         int
 	}{
 		{http.MethodGet, "/", http.StatusFound},
+		{http.MethodGet, "/api/users", http.StatusUnauthorized},
+		{http.MethodGet, "/api/users/alice", http.StatusUnauthorized},
+		{http.MethodDelete, "/api/users/alice", http.StatusUnauthorized},
+		{http.MethodGet, "/api/users/alice/totp", http.StatusUnauthorized},
+		{http.MethodPost, "/api/users/alice/totp/reset", http.StatusUnauthorized},
+		{http.MethodDelete, "/api/users/alice/totp", http.StatusUnauthorized},
 		{http.MethodPost, "/api/users", http.StatusUnauthorized},
 		{http.MethodPost, "/api/users/alice/totp/verify", http.StatusUnauthorized},
 		{http.MethodPost, "/users", http.StatusUnauthorized},
@@ -291,6 +297,126 @@ func TestAdminRoutesRequireSessionAndLogoutRevokesIt(t *testing.T) {
 	router.ServeHTTP(afterLogout, requestWithCookie(http.MethodGet, "/", nil, cookie))
 	if afterLogout.Code != http.StatusFound {
 		t.Fatalf("dashboard after logout status = %d, want redirect", afterLogout.Code)
+	}
+}
+
+func TestAdminUserManagementAndTOTPResetAPIs(t *testing.T) {
+	router, db := newTestAdminRouter(t)
+	cookie := testAdminCookie(t, router)
+	originalSecret := "JBSWY3DPEHPK3PXP"
+	for _, user := range []users.UserModel{
+		{Name: "alice", Tags: common.Tags{Tags: []common.Tag{{Key: "team", Value: "platform"}}}, Key: users.Key{Secret: originalSecret}, TOTPEnrolled: true},
+		{Name: "bob", Key: users.Key{Secret: "ANOTHERSECRET"}},
+	} {
+		if err := db.Create(&user).Error; err != nil {
+			t.Fatalf("seed user %q: %v", user.Name, err)
+		}
+	}
+	request := func(method, path string, body io.Reader) *httptest.ResponseRecorder {
+		t.Helper()
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, requestWithCookie(method, path, body, cookie))
+		return response
+	}
+
+	list := request(http.MethodGet, "/api/users", nil)
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), originalSecret) || strings.Contains(list.Body.String(), "ANOTHERSECRET") {
+		t.Fatalf("user list status/body = %d, %s; TOTP keys must not be exposed", list.Code, list.Body.String())
+	}
+	var usersList []users.UserResponse
+	if err := json.Unmarshal(list.Body.Bytes(), &usersList); err != nil {
+		t.Fatal(err)
+	}
+	if len(usersList) != 2 || usersList[0].Name != "alice" || !usersList[0].Enrolled || len(usersList[0].Tags) != 1 || usersList[0].Tags[0].Value != "platform" {
+		t.Fatalf("user list = %+v; want sorted safe users with tags and enrollment state", usersList)
+	}
+	if got := list.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("user list Cache-Control = %q, want no-store", got)
+	}
+
+	search := request(http.MethodGet, "/api/users?search=lic", nil)
+	if search.Code != http.StatusOK || !strings.Contains(search.Body.String(), `"name":"alice"`) || strings.Contains(search.Body.String(), `"name":"bob"`) {
+		t.Fatalf("user search status/body = %d, %s", search.Code, search.Body.String())
+	}
+	detail := request(http.MethodGet, "/api/users/alice", nil)
+	if detail.Code != http.StatusOK || strings.Contains(detail.Body.String(), originalSecret) || !strings.Contains(detail.Body.String(), `"enrolled":true`) {
+		t.Fatalf("user detail status/body = %d, %s", detail.Code, detail.Body.String())
+	}
+	missing := request(http.MethodGet, "/api/users/missing", nil)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing user detail status/body = %d, %s; want 404", missing.Code, missing.Body.String())
+	}
+
+	oldCode, err := totp.GenerateCode(originalSecret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := request(http.MethodGet, "/api/users/alice/totp", nil)
+	if status.Code != http.StatusOK || strings.Contains(status.Body.String(), originalSecret) || !strings.Contains(status.Body.String(), `"enrolled":true`) {
+		t.Fatalf("TOTP status = %d, %s", status.Code, status.Body.String())
+	}
+
+	reset := request(http.MethodPost, "/api/users/alice/totp/reset", nil)
+	if reset.Code != http.StatusOK || reset.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("TOTP reset status/headers = %d, %v; body %s", reset.Code, reset.Header(), reset.Body.String())
+	}
+	var setup struct {
+		Name       string `json:"name"`
+		Enrolled   bool   `json:"enrolled"`
+		Secret     string `json:"secret"`
+		OTPAuthURL string `json:"otpauth_url"`
+	}
+	if err := json.Unmarshal(reset.Body.Bytes(), &setup); err != nil {
+		t.Fatal(err)
+	}
+	if setup.Name != "alice" || setup.Enrolled || setup.Secret == "" || setup.Secret == originalSecret || setup.OTPAuthURL == "" {
+		t.Fatalf("reset response = %+v; want new setup and pending enrollment", setup)
+	}
+	var persisted users.UserModel
+	if err := db.Where("name = ?", "alice").First(&persisted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persisted.TOTPEnrolled || persisted.Key.Secret != setup.Secret {
+		t.Fatalf("persisted reset state enrolled=%t secret matches=%t", persisted.TOTPEnrolled, persisted.Key.Secret == setup.Secret)
+	}
+	oldVerify := request(http.MethodPost, "/api/users/alice/totp/verify", strings.NewReader(`{"code":"`+oldCode+`"}`))
+	if oldVerify.Code != http.StatusUnauthorized {
+		t.Fatalf("verification with revoked code = %d, %s; want 401", oldVerify.Code, oldVerify.Body.String())
+	}
+	newCode, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := request(http.MethodPost, "/api/users/alice/totp/verify", strings.NewReader(`{"code":"`+newCode+`"}`))
+	if verify.Code != http.StatusOK || strings.Contains(verify.Body.String(), setup.Secret) {
+		t.Fatalf("new TOTP verification = %d, %s", verify.Code, verify.Body.String())
+	}
+	status = request(http.MethodGet, "/api/users/alice/totp", nil)
+	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"enrolled":true`) || strings.Contains(status.Body.String(), setup.Secret) {
+		t.Fatalf("verified TOTP status = %d, %s", status.Code, status.Body.String())
+	}
+
+	revoke := request(http.MethodDelete, "/api/users/alice/totp", nil)
+	if revoke.Code != http.StatusOK || strings.Contains(revoke.Body.String(), setup.Secret) || !strings.Contains(revoke.Body.String(), `"enrolled":false`) {
+		t.Fatalf("TOTP revoke = %d, %s", revoke.Code, revoke.Body.String())
+	}
+	if err := db.Where("name = ?", "alice").First(&persisted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persisted.TOTPEnrolled || persisted.Key.Secret != "" {
+		t.Fatalf("revoked TOTP state enrolled=%t secret=%q", persisted.TOTPEnrolled, persisted.Key.Secret)
+	}
+
+	deleted := request(http.MethodDelete, "/api/users/bob", nil)
+	if deleted.Code != http.StatusNoContent {
+		t.Fatalf("delete user status/body = %d, %s; want 204", deleted.Code, deleted.Body.String())
+	}
+	deletedAgain := request(http.MethodDelete, "/api/users/bob", nil)
+	if deletedAgain.Code != http.StatusNotFound {
+		t.Fatalf("delete missing user status/body = %d, %s; want 404", deletedAgain.Code, deletedAgain.Body.String())
+	}
+	if got := request(http.MethodGet, "/api/users", nil).Body.String(); strings.Contains(got, `"name":"bob"`) {
+		t.Fatalf("deleted user remains in list: %s", got)
 	}
 }
 

@@ -220,6 +220,12 @@ func newAdminApplicationRouter(session util.Session) *gin.Engine {
 func newEnrollmentRouter(session util.Session) *gin.Engine {
 	router := gin.New()
 	userC := users.Controller{Session: session}
+	router.GET("/users", userC.ListUsers)
+	router.GET("/users/:name", userC.GetUser)
+	router.DELETE("/users/:name", userC.DeleteUser)
+	router.GET("/users/:name/totp", userC.GetTOTPStatus)
+	router.POST("/users/:name/totp/reset", userC.ResetTOTP)
+	router.DELETE("/users/:name/totp", userC.RevokeTOTP)
 	router.POST("/users", userC.NewUser)
 	router.POST("/users/:name/totp/verify", userC.VerifyTOTP)
 	router.POST("/totp", userC.NewUser)
@@ -236,6 +242,12 @@ func (s *adminServer) router() *gin.Engine {
 		c.Header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(adminPage))
 	})
+	router.GET("/api/users", s.requireAdminSession(), s.forwardManagement)
+	router.GET("/api/users/:name", s.requireAdminSession(), s.forwardManagement)
+	router.DELETE("/api/users/:name", s.requireAdminSession(), s.forwardManagement)
+	router.GET("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
+	router.POST("/api/users/:name/totp/reset", s.requireAdminSession(), s.forwardManagement)
+	router.DELETE("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
 	router.POST("/api/users", s.requireAdminSession(), s.createUser)
 	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.
@@ -357,6 +369,25 @@ func requestIsSecure(request *http.Request) bool {
 func (s *adminServer) forwardEnrollment(c *gin.Context) {
 	request := c.Request.Clone(c.Request.Context())
 	request.RequestURI = ""
+	response := httptest.NewRecorder()
+	s.enrollment.ServeHTTP(response, request)
+	for name, values := range response.Header() {
+		for _, value := range values {
+			c.Writer.Header().Add(name, value)
+		}
+	}
+	c.Data(response.Code, response.Header().Get("Content-Type"), response.Body.Bytes())
+}
+
+// forwardManagement maps authenticated /api paths onto the admin-only user
+// router while preserving the method, query, body, and response headers.
+func (s *adminServer) forwardManagement(c *gin.Context) {
+	request := c.Request.Clone(c.Request.Context())
+	request.RequestURI = ""
+	request.URL = new(url.URL)
+	*request.URL = *c.Request.URL
+	request.URL.Path = strings.TrimPrefix(request.URL.Path, "/api")
+	request.URL.RawPath = strings.TrimPrefix(request.URL.RawPath, "/api")
 	response := httptest.NewRecorder()
 	s.enrollment.ServeHTTP(response, request)
 	for name, values := range response.Header() {
