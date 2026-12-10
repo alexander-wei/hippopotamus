@@ -24,12 +24,12 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 		logger = slog.Default()
 	}
 
-	config, configured, err := LoadQuarantineWebhookConfig(session.Db)
+	configs, err := LoadQuarantineWebhookConfigs(session.Db)
 	if err != nil {
-		logger.Error("Could not load quarantine webhook configuration", "error", err)
+		logger.Error("Could not load quarantine webhook configurations", "error", err)
 		return
 	}
-	if !configured {
+	if len(configs) == 0 {
 		return
 	}
 
@@ -43,24 +43,26 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 		return
 	}
 
-	request, err := http.NewRequest(http.MethodPost, config.EndpointURL, bytes.NewReader(body))
-	if err != nil {
-		logger.Error("Could not create quarantine webhook request", "error", err)
-		return
-	}
-	for name, value := range config.Headers {
-		request.Header.Set(name, value)
-	}
-	request.Header.Set("Content-Type", "application/json")
-
 	client := &http.Client{Timeout: quarantineWebhookRequestTimeout}
-	response, err := client.Do(request)
-	if err != nil {
-		logger.Error("Quarantine webhook delivery failed", "error", err)
-		return
-	}
-	defer response.Body.Close()
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		logger.Error("Quarantine webhook returned an unsuccessful status", "status", response.StatusCode)
+	for _, config := range configs {
+		request, err := http.NewRequest(http.MethodPost, config.EndpointURL, bytes.NewReader(body))
+		if err != nil {
+			logger.Error("Could not create quarantine webhook request", "webhook_id", config.ID, "error", err)
+			continue
+		}
+		for name, value := range config.Headers {
+			request.Header.Set(name, value)
+		}
+		request.Header.Set("Content-Type", "application/json")
+
+		response, err := client.Do(request)
+		if err != nil {
+			logger.Error("Quarantine webhook delivery failed", "webhook_id", config.ID, "error", err)
+			continue
+		}
+		response.Body.Close()
+		if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+			logger.Error("Quarantine webhook returned an unsuccessful status", "webhook_id", config.ID, "status", response.StatusCode)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # Quarantine webhook event
 
-When a command is quarantined and a webhook endpoint is configured, Hippopotamus sends an HTTP `POST` to the endpoint's full URL. Configured headers are included, and `Content-Type` is set to `application/json`. Delivery runs separately from quarantine and has a five-second request timeout; failed deliveries are logged without logging configured header values. No request is made when the endpoint is not configured.
+When a command is quarantined, Hippopotamus sends an HTTP `POST` to each configured webhook endpoint's full URL. No requests are made when the webhook list is empty. Configured headers are included, and `Content-Type` is set to `application/json`. Delivery runs separately from quarantine and has a five-second request timeout; failed deliveries are logged without logging configured header values.
 
 The request body follows [the JSON Schema](quarantine-webhook.schema.json):
 

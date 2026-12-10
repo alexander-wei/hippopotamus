@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"net/http"
+	"strconv"
 
 	"hippopotamus/quarantine"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type quarantineWebhookConfigRequest struct {
@@ -13,19 +16,13 @@ type quarantineWebhookConfigRequest struct {
 	Headers     map[string]string `json:"headers"`
 }
 
-type quarantineWebhookConfigResponse struct {
-	Configured  bool              `json:"configured"`
-	EndpointURL string            `json:"endpoint_url"`
-	Headers     map[string]string `json:"headers"`
-}
-
-func (s *adminServer) getQuarantineWebhookConfig(c *gin.Context) {
-	config, configured, err := quarantine.LoadQuarantineWebhookConfig(s.db)
+func (s *adminServer) listQuarantineWebhookConfigs(c *gin.Context) {
+	configs, err := quarantine.LoadQuarantineWebhookConfigs(s.db)
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "Could not load quarantine webhook configuration.")
+		writeError(c, http.StatusInternalServerError, "Could not load quarantine webhook configurations.")
 		return
 	}
-	c.JSON(http.StatusOK, quarantineWebhookConfigResponseFor(config, configured))
+	c.JSON(http.StatusOK, configs)
 }
 
 func (s *adminServer) createQuarantineWebhookConfig(c *gin.Context) {
@@ -37,36 +34,62 @@ func (s *adminServer) createQuarantineWebhookConfig(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, configured, err := quarantine.LoadQuarantineWebhookConfig(s.db)
+	saved, err := quarantine.CreateQuarantineWebhookConfig(s.db, config)
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "Could not load quarantine webhook configuration.")
-		return
-	}
-	if configured {
-		writeError(c, http.StatusConflict, "Quarantine webhook configuration already exists; use PUT to replace it.")
-		return
-	}
-	if err := quarantine.CreateQuarantineWebhookConfig(s.db, config); err != nil {
 		writeError(c, http.StatusInternalServerError, "Could not save quarantine webhook configuration.")
 		return
 	}
-	c.JSON(http.StatusCreated, quarantineWebhookConfigResponseFor(config, true))
+	c.JSON(http.StatusCreated, saved)
 }
 
 func (s *adminServer) updateQuarantineWebhookConfig(c *gin.Context) {
+	id, ok := quarantineWebhookID(c)
+	if !ok {
+		return
+	}
 	config, ok := decodeQuarantineWebhookConfig(c)
 	if !ok {
 		return
 	}
+	config.ID = id
 	if err := config.Validate(); err != nil {
 		writeError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := quarantine.SaveQuarantineWebhookConfig(s.db, config); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(c, http.StatusNotFound, "Quarantine webhook configuration not found.")
+			return
+		}
 		writeError(c, http.StatusInternalServerError, "Could not save quarantine webhook configuration.")
 		return
 	}
-	c.JSON(http.StatusOK, quarantineWebhookConfigResponseFor(config, true))
+	c.JSON(http.StatusOK, config)
+}
+
+func (s *adminServer) deleteQuarantineWebhookConfig(c *gin.Context) {
+	id, ok := quarantineWebhookID(c)
+	if !ok {
+		return
+	}
+	if err := quarantine.DeleteQuarantineWebhookConfig(s.db, id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(c, http.StatusNotFound, "Quarantine webhook configuration not found.")
+			return
+		}
+		writeError(c, http.StatusInternalServerError, "Could not delete quarantine webhook configuration.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func quarantineWebhookID(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 || uint64(uint(id)) != id {
+		writeError(c, http.StatusBadRequest, "Provide a valid quarantine webhook ID.")
+		return 0, false
+	}
+	return uint(id), true
 }
 
 func decodeQuarantineWebhookConfig(c *gin.Context) (quarantine.QuarantineWebhookConfig, bool) {
@@ -76,24 +99,12 @@ func decodeQuarantineWebhookConfig(c *gin.Context) (quarantine.QuarantineWebhook
 		writeError(c, http.StatusBadRequest, "Provide valid quarantine webhook configuration JSON.")
 		return quarantine.QuarantineWebhookConfig{}, false
 	}
-	config := quarantine.QuarantineWebhookConfig{
-		EndpointURL: request.EndpointURL,
-		Headers:     request.Headers,
-	}
-	if config.Headers == nil {
-		config.Headers = map[string]string{}
-	}
-	return config, true
-}
-
-func quarantineWebhookConfigResponseFor(config quarantine.QuarantineWebhookConfig, configured bool) quarantineWebhookConfigResponse {
-	headers := config.Headers
+	headers := request.Headers
 	if headers == nil {
 		headers = map[string]string{}
 	}
-	return quarantineWebhookConfigResponse{
-		Configured:  configured,
-		EndpointURL: config.EndpointURL,
+	return quarantine.QuarantineWebhookConfig{
+		EndpointURL: request.EndpointURL,
 		Headers:     headers,
-	}
+	}, true
 }
