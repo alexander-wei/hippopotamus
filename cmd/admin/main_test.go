@@ -71,15 +71,15 @@ func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
 	router, db := newTestAdminRouter(t)
 	cookie := testAdminCookie(t, router)
 
-	for _, path := range []string{"/health", "/matches", "/quarantines"} {
+	for _, path := range []string{"/secure/health", "/secure/matches", "/secure/quarantines"} {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
-		if response.Code != http.StatusOK {
-			t.Errorf("GET %s status = %d, body = %s; want %d", path, response.Code, response.Body.String(), http.StatusOK)
+		if response.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s status = %d, body = %s; want %d", path, response.Code, response.Body.String(), http.StatusUnauthorized)
 		}
 	}
 	page := httptest.NewRecorder()
-	router.ServeHTTP(page, requestWithCookie(http.MethodGet, "/", nil, cookie))
+	router.ServeHTTP(page, requestWithCookie(http.MethodGet, "/secure/", nil, cookie))
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Admin · Enroll a user") {
 		t.Fatalf("GET / status/body = %d, %s", page.Code, page.Body.String())
 	}
@@ -88,7 +88,7 @@ func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
 	}
 
 	create := httptest.NewRecorder()
-	router.ServeHTTP(create, requestWithCookie(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice","tags":[{"key":"team","value":"platform"}]}`), cookie))
+	router.ServeHTTP(create, requestWithCookie(http.MethodPost, "/secure/api/users", strings.NewReader(`{"name":"alice","tags":[{"key":"team","value":"platform"}]}`), cookie))
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create user status = %d, body = %s", create.Code, create.Body.String())
 	}
@@ -112,7 +112,7 @@ func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
 	}
 
 	invalid := httptest.NewRecorder()
-	router.ServeHTTP(invalid, requestWithCookie(http.MethodPost, "/api/users/alice/totp/verify", strings.NewReader(`{"code":"000000"}`), cookie))
+	router.ServeHTTP(invalid, requestWithCookie(http.MethodPost, "/secure/api/users/alice/totp/verify", strings.NewReader(`{"code":"000000"}`), cookie))
 	if invalid.Code != http.StatusUnauthorized || strings.Contains(invalid.Body.String(), setup.Secret) || strings.Contains(invalid.Body.String(), "000000") {
 		t.Fatalf("invalid-code response = %d, %s", invalid.Code, invalid.Body.String())
 	}
@@ -130,7 +130,7 @@ func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify := httptest.NewRecorder()
-	router.ServeHTTP(verify, requestWithCookie(http.MethodPost, "/api/users/alice/totp/verify", strings.NewReader(`{"code":"`+code+`"}`), cookie))
+	router.ServeHTTP(verify, requestWithCookie(http.MethodPost, "/secure/api/users/alice/totp/verify", strings.NewReader(`{"code":"`+code+`"}`), cookie))
 	if verify.Code != http.StatusOK {
 		t.Fatalf("verify TOTP status = %d, body = %s", verify.Code, verify.Body.String())
 	}
@@ -148,7 +148,7 @@ func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
 	}
 
 	duplicate := httptest.NewRecorder()
-	router.ServeHTTP(duplicate, requestWithCookie(http.MethodPost, "/api/users", strings.NewReader(`{"name":"alice"}`), cookie))
+	router.ServeHTTP(duplicate, requestWithCookie(http.MethodPost, "/secure/api/users", strings.NewReader(`{"name":"alice"}`), cookie))
 	if duplicate.Code != http.StatusConflict || !strings.Contains(duplicate.Body.String(), "already exists") {
 		t.Fatalf("duplicate-user response = %d, %s", duplicate.Code, duplicate.Body.String())
 	}
@@ -233,7 +233,7 @@ func TestAdminOnlyRoutesAreNotRegisteredOnShellApplicationRouter(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	application := quarantine.NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	for _, path := range []string{"/login", "/api/login", "/api/logout", "/api/users", "/users", "/totp"} {
+	for _, path := range []string{"/login", "/api/login", "/api/logout", "/api/users", "/users", "/totp", "/secure/api/logout", "/secure/api/users", "/secure/users", "/secure/totp"} {
 		response := httptest.NewRecorder()
 		method := http.MethodPost
 		if path == "/login" {
@@ -244,11 +244,11 @@ func TestAdminOnlyRoutesAreNotRegisteredOnShellApplicationRouter(t *testing.T) {
 			t.Errorf("shell %s %s status = %d; admin-only route should not be registered", method, path, response.Code)
 		}
 	}
-	for _, path := range []string{"/health", "/matches", "/quarantines"} {
+	for _, path := range []string{"/secure/health", "/secure/matches", "/secure/quarantines"} {
 		response := httptest.NewRecorder()
 		application.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
-		if response.Code != http.StatusOK {
-			t.Errorf("shell public GET %s status = %d; want %d", path, response.Code, http.StatusOK)
+		if response.Code != http.StatusUnauthorized {
+			t.Errorf("shell GET %s status = %d; want %d", path, response.Code, http.StatusUnauthorized)
 		}
 	}
 	// The admin service has its own login-protected dashboard route.

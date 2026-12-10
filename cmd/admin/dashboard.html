@@ -15,7 +15,7 @@ const tagsOf=o=>pick(o,"tags")||[];
 const tagsText=o=>tagsOf(o).map(t=>t.key+"="+t.value).join(", ")||"—";
 const idOf=(o,k)=>pick(o,k,k[0].toUpperCase()+k.slice(1));
 async function api(path,opt={}){
- const r=await fetch(path,{method:opt.method||(opt.body===undefined?"GET":"POST"),headers:opt.body===undefined?{}:{"Content-Type":"application/json"},body:opt.body===undefined?undefined:JSON.stringify(opt.body),cache:"no-store"});
+ const r=await fetch("/secure"+path,{method:opt.method||(opt.body===undefined?"GET":"POST"),headers:opt.body===undefined?{}:{"Content-Type":"application/json"},body:opt.body===undefined?undefined:JSON.stringify(opt.body),cache:"no-store"});
  if(r.status===401){location.assign("/login");throw Error("Admin session expired. Log in again.")}
  if(r.status===204)return null;let d={};try{d=await r.json()}catch(_){}
  if(!r.ok)throw Error(d.error||"Request failed (HTTP "+r.status+").");return d
@@ -75,7 +75,7 @@ document.addEventListener("DOMContentLoaded",()=>{
 </script>
 </head>
 <body>
-<header class="navbar navbar-dark bg-dark px-3"><a class="navbar-brand" href="/">Hippopotamus Admin</a><button id="logout-button" class="btn btn-outline-light btn-sm" type="button">Log out</button></header>
+<header class="navbar navbar-dark bg-dark px-3"><a class="navbar-brand" href="/secure/">Hippopotamus Admin</a><button id="logout-button" class="btn btn-outline-light btn-sm" type="button">Log out</button></header>
 <div class="container-fluid"><div class="row">
 <aside class="col-12 col-md-3 col-lg-2 border-end bg-white sidebar py-3"><nav class="nav nav-pills flex-column gap-1" aria-label="Administration">
 <button class="nav-link active" data-view="users" type="button">Users &amp; TOTP</button><button class="nav-link" data-view="matches" type="button">Match rules</button><button class="nav-link" data-view="sessions" type="button">Sessions</button><button class="nav-link" data-view="quarantines" type="button">Quarantines</button><button class="nav-link" data-view="webhook" type="button">Webhook</button></nav></aside>

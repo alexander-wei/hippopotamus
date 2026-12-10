@@ -59,7 +59,7 @@ func TestSessionReleaseFlowRequiresTOTPAndReleasesQuarantine(t *testing.T) {
 		t.Fatal("release flow is missing its content security policy")
 	}
 
-	allowURL := "/sessions/" + sessionUUID + "/allow"
+	allowURL := "/secure/sessions/" + sessionUUID + "/allow"
 	requestAllow := func(code string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodGet, allowURL, nil)
 		if code != "" {

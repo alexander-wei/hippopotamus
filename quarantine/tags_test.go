@@ -10,12 +10,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	util "hippopotamus"
 	"hippopotamus/common"
 	"hippopotamus/users"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pquerna/otp/totp"
 	"gorm.io/gorm"
 	_ "modernc.org/sqlite"
 )
@@ -30,7 +32,8 @@ func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
 	}
 
 	wantTags := common.Tags{Tags: []common.Tag{{Key: "team", Value: "platform"}, {Key: "state", Value: "review"}}}
-	user := users.UserModel{Name: "alice", Tags: wantTags}
+	const totpSecret = "JBSWY3DPEHPK3PXP"
+	user := users.UserModel{Name: "alice", Key: users.Key{Secret: totpSecret}, TOTPEnrolled: true, Tags: wantTags}
 	match := MatchModel{Pattern: "^command$", Tags: wantTags}
 	sessionUUID := "550e8400-e29b-41d4-a716-446655440000"
 	session := SessionModel{Uuid: sessionUUID, Command: util.Command{Command0: "command"}, Tags: wantTags}
@@ -75,9 +78,15 @@ func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
 	}
 
 	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	for _, target := range []string{"/matches", "/sessions/" + sessionUUID, "/quarantines"} {
+	code, err := totp.GenerateCode(totpSecret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/secure/matches", "/secure/sessions/" + sessionUUID, "/secure/quarantines"} {
 		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		request.Header.Set("X-TOTP-Passcode", code)
+		router.ServeHTTP(response, request)
 		if response.Code != http.StatusOK {
 			t.Fatalf("GET %s status = %d, body = %s", target, response.Code, response.Body.String())
 		}
@@ -103,21 +112,33 @@ func TestMatchAPIValidatesAndStoresTags(t *testing.T) {
 	if err := db.AutoMigrate(&MatchModel{}, &SessionModel{}, &QuarantineModel{}, &users.UserModel{}); err != nil {
 		t.Fatal(err)
 	}
+	const totpSecret = "JBSWY3DPEHPK3PXP"
+	if err := db.Create(&users.UserModel{Name: "alice", Key: users.Key{Secret: totpSecret}, TOTPEnrolled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
 	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	code, err := totp.GenerateCode(totpSecret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, body := range []string{
 		`{"pattern":"^x$","tags":[{"key":"","value":"bad"}]}`,
 		`{"pattern":"^x$","tags":[{"key":"x","value":"one"},{"key":"x","value":"two"}]}`,
 	} {
 		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/matches", strings.NewReader(body)))
+		request := httptest.NewRequest(http.MethodPost, "/secure/matches", strings.NewReader(body))
+		request.Header.Set("X-TOTP-Passcode", code)
+		router.ServeHTTP(response, request)
 		if response.Code != http.StatusBadRequest {
 			t.Errorf("POST /matches with invalid tags status = %d, want %d; body=%s", response.Code, http.StatusBadRequest, response.Body.String())
 		}
 	}
 
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/matches", strings.NewReader(`{"pattern":"^x$","tags":[{"key":"kind","value":"command"}]}`)))
+	request := httptest.NewRequest(http.MethodPost, "/secure/matches", strings.NewReader(`{"pattern":"^x$","tags":[{"key":"kind","value":"command"}]}`))
+	request.Header.Set("X-TOTP-Passcode", code)
+	router.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("valid POST /matches status = %d, body = %s", response.Code, response.Body.String())
 	}

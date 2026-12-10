@@ -87,8 +87,9 @@ const releaseSessionPage = `<!doctype html>
       const authButton = authForm.querySelector("button");
       const button = form.querySelector("button");
       const releasePath = window.location.pathname;
-      const detailsEndpoint = releasePath + "/details";
-      const allowEndpoint = releasePath.slice(0, -"/release".length) + "/allow";
+      const secureReleasePath = "/secure" + releasePath;
+      const detailsEndpoint = secureReleasePath + "/details";
+      const allowEndpoint = secureReleasePath.slice(0, -"/release".length) + "/allow";
 
       function showError(error) {
         message.textContent = error;
