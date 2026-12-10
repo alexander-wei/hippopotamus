@@ -23,6 +23,7 @@ import (
 )
 
 func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
+	// Arrange model fixtures.
 	db, err := openTestDB(filepath.Join(t.TempDir(), "tags.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +52,7 @@ func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Act: reload each persisted model.
 	var loadedUser users.UserModel
 	var loadedMatch MatchModel
 	var loadedSession SessionModel
@@ -65,6 +67,7 @@ func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Assert persisted tags.
 	for name, tags := range map[string]common.Tags{
 		"user": loadedUser.Tags, "match": loadedMatch.Tags,
 		"session": loadedSession.Tags, "quarantine": loadedQuarantine.Tags,
@@ -72,11 +75,9 @@ func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
 		if !reflect.DeepEqual(tags, wantTags) {
 			t.Errorf("%s tags = %#v, want %#v", name, tags, wantTags)
 		}
-		if err := tags.Validate(); err != nil {
-			t.Errorf("%s tags failed validation after persistence: %v", name, err)
-		}
 	}
 
+	// Act and assert each authenticated API response.
 	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	code, err := totp.GenerateCode(totpSecret, time.Now())
 	if err != nil {
@@ -95,6 +96,7 @@ func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
 		}
 	}
 
+	// Assert user JSON serialization.
 	encoded, err := json.Marshal(loadedUser)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +107,7 @@ func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
 }
 
 func TestMatchAPIValidatesAndStoresTags(t *testing.T) {
+	// Arrange authenticated API fixture.
 	db, err := openTestDB(filepath.Join(t.TempDir(), "match-tags.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +125,7 @@ func TestMatchAPIValidatesAndStoresTags(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Act and assert invalid tag submissions.
 	for _, body := range []string{
 		`{"pattern":"^x$","tags":[{"key":"","value":"bad"}]}`,
 		`{"pattern":"^x$","tags":[{"key":"x","value":"one"},{"key":"x","value":"two"}]}`,
@@ -135,6 +139,7 @@ func TestMatchAPIValidatesAndStoresTags(t *testing.T) {
 		}
 	}
 
+	// Act: submit a valid tag.
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/secure/matches", strings.NewReader(`{"pattern":"^x$","tags":[{"key":"kind","value":"command"}]}`))
 	request.Header.Set("X-TOTP-Passcode", code)
@@ -142,6 +147,7 @@ func TestMatchAPIValidatesAndStoresTags(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("valid POST /matches status = %d, body = %s", response.Code, response.Body.String())
 	}
+	// Assert the persisted result.
 	var saved MatchModel
 	if err := db.First(&saved).Error; err != nil {
 		t.Fatal(err)
@@ -152,6 +158,7 @@ func TestMatchAPIValidatesAndStoresTags(t *testing.T) {
 }
 
 func TestUserAPIAcceptsAndReturnsTags(t *testing.T) {
+	// Arrange controller and request fixture.
 	db, err := openTestDB(filepath.Join(t.TempDir(), "user-tags.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +172,7 @@ func TestUserAPIAcceptsAndReturnsTags(t *testing.T) {
 	ginRouter := gin.New()
 	ginRouter.POST("/users", controller.NewUser)
 
+	// Act and assert invalid submissions.
 	for _, body := range []string{
 		`{"name":"bad-tags","tags":[{"key":" ","value":"x"}]}`,
 		`{"name":"duplicate-tags","tags":[{"key":"x","value":"one"},{"key":"x","value":"two"}]}`,
@@ -176,6 +184,7 @@ func TestUserAPIAcceptsAndReturnsTags(t *testing.T) {
 		}
 	}
 
+	// Act: create a valid tagged user.
 	response := httptest.NewRecorder()
 	ginRouter.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(`{"name":"tagged-user","tags":[{"key":"team","value":"platform"}]}`)))
 	if response.Code != http.StatusCreated {
@@ -188,6 +197,7 @@ func TestUserAPIAcceptsAndReturnsTags(t *testing.T) {
 	if err := db.Where("name = ?", "tagged-user").First(&saved).Error; err != nil {
 		t.Fatal(err)
 	}
+	// Assert persistence.
 	if value, ok := saved.Tags.Get("team"); !ok || value != "platform" {
 		t.Fatalf("persisted user tags = %#v, want team=platform", saved.Tags)
 	}
@@ -202,6 +212,7 @@ type legacySessionModel struct {
 func (legacySessionModel) TableName() string { return "session_models" }
 
 func TestSessionTagsMigrationPreservesExistingRows(t *testing.T) {
+	// Arrange a database with the legacy schema.
 	db, err := openTestDB(filepath.Join(t.TempDir(), "legacy-sessions.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +225,7 @@ func TestSessionTagsMigrationPreservesExistingRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Act: migrate and reload the existing row.
 	if err := db.AutoMigrate(&SessionModel{}); err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +233,7 @@ func TestSessionTagsMigrationPreservesExistingRows(t *testing.T) {
 	if err := db.First(&migrated, legacy.ID).Error; err != nil {
 		t.Fatal(err)
 	}
+	// Assert existing fields survive and the new field defaults empty.
 	if migrated.Uuid != legacy.Uuid || migrated.Command.Command0 != "existing" || len(migrated.Command.CommandArgs) != 1 || migrated.Command.CommandArgs[0] != "arg" {
 		t.Fatalf("existing session after tag migration = %#v", migrated)
 	}

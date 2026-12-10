@@ -19,9 +19,12 @@ import (
 )
 
 func TestAdminOptionsUseLoopbackAndConfiguredDatabaseDefaults(t *testing.T) {
+	// Arrange.
 	t.Setenv("HIPPO_ADMIN_ADDR", "")
 	t.Setenv("SQLITE_DB_PATH", "")
+	// Act.
 	options, err := parseOptions([]string{"--admin-password", "test-password"})
+	// Assert.
 	if err != nil || options.listenAddr != "127.0.0.1:8081" || options.dbPath != util.DefaultDatabasePath {
 		t.Fatalf("default options = %+v, err = %v", options, err)
 	}
@@ -33,12 +36,15 @@ func TestExpiredAdminSessionIsRejected(t *testing.T) {
 
 func assertExpiredAdminSessionRejected(t *testing.T) {
 	t.Helper()
+	// Arrange.
 	const token = "expired-session-token"
 	server := &adminServer{application: gin.New(), password: "test-password", sessions: map[string]time.Time{token: time.Now().Add(-time.Second)}}
+	// Act.
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	request.AddCookie(&http.Cookie{Name: adminCookieName, Value: token})
 	response := httptest.NewRecorder()
 	server.router().ServeHTTP(response, request)
+	// Assert.
 	if response.Code != http.StatusFound {
 		t.Fatalf("expired admin session status = %d, want redirect", response.Code)
 	}
@@ -53,6 +59,7 @@ func TestOpenDatabasePreservesEnrolledUserAcrossReopen(t *testing.T) {
 
 func assertEnrolledUserPersistsAcrossReopen(t *testing.T) {
 	t.Helper()
+	// Arrange.
 	path := filepath.Join(t.TempDir(), "application.db")
 	db, err := openDatabase(path)
 	if err != nil {
@@ -66,6 +73,7 @@ func assertEnrolledUserPersistsAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Act: close and reopen the database.
 	if err := sqlDB.Close(); err != nil {
 		t.Fatalf("close initial database: %v", err)
 	}
@@ -78,10 +86,12 @@ func assertEnrolledUserPersistsAcrossReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopenedSQLDB.Close() })
+	// Act: load the enrollment after reopening.
 	var persisted users.UserModel
 	if err := reopened.Where("name = ?", "alice").First(&persisted).Error; err != nil {
 		t.Fatalf("read enrolled user after reopening: %v", err)
 	}
+	// Assert the persisted enrollment.
 	if persisted.Key.Secret != "existing-totp-secret" || !persisted.TOTPEnrolled {
 		t.Fatalf("reopened enrollment = secret %q, enrolled %t; want original secret and enrollment", persisted.Key.Secret, persisted.TOTPEnrolled)
 	}
@@ -93,8 +103,12 @@ func TestEnrollmentURLUsesActualAddressAndLoopbackForWildcards(t *testing.T) {
 
 func assertWildcardEnrollmentURL(t *testing.T) {
 	t.Helper()
+	// Arrange.
 	addr := &net.TCPAddr{IP: net.ParseIP("0.0.0.0"), Port: 8081}
-	if got, want := enrollmentURL(addr), "http://localhost:8081/"; got != want {
+	// Act.
+	got := enrollmentURL(addr)
+	// Assert.
+	if want := "http://localhost:8081/"; got != want {
 		t.Errorf("enrollmentURL(%s) = %q, want %q", addr, got, want)
 	}
 }
@@ -105,13 +119,16 @@ func TestAdminStartupLogIncludesListenerAndEnrollmentURL(t *testing.T) {
 
 func assertAdminStartupLog(t *testing.T) {
 	t.Helper()
+	// Arrange.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
 	var output bytes.Buffer
+	// Act.
 	logAdminStartup(slog.New(slog.NewTextHandler(&output, nil)), listener.Addr())
+	// Assert.
 	if !strings.Contains(output.String(), "address="+listener.Addr().String()) || !strings.Contains(output.String(), "enrollment_url="+enrollmentURL(listener.Addr())) {
 		t.Fatalf("startup log = %q; want listener and enrollment URL", output.String())
 	}
@@ -123,7 +140,10 @@ func TestOpenDatabaseMigratesApplicationModels(t *testing.T) {
 
 func assertApplicationModelsMigrated(t *testing.T) {
 	t.Helper()
-	db, err := openDatabase(filepath.Join(t.TempDir(), "migrated.db"))
+	// Arrange.
+	path := filepath.Join(t.TempDir(), "migrated.db")
+	// Act.
+	db, err := openDatabase(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +152,7 @@ func assertApplicationModelsMigrated(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	// Assert.
 	for _, model := range []any{&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &users.UserModel{}} {
 		if !db.Migrator().HasTable(model) {
 			t.Errorf("database is missing table for %T", model)
