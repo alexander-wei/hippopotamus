@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	util "hippopotamus"
 	"hippopotamus/quarantine"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"syscall"
 
 	"gorm.io/driver/sqlite"
@@ -38,14 +40,33 @@ func main() {
 		panic(err)
 	}
 
+	quarantineRepository := quarantine.QuarantineRepository{Db: db}
+
+	var command util.Command
+	if len(os.Args) == 1 {
+		// REPL (1 cycle)
+		fmt.Print("$ ")
+		scanner := bufio.NewScanner(os.Stdin)
+		scanner.Scan()
+		v := strings.Fields(scanner.Text())
+		logger.Debug(fmt.Sprintf("$ %s", strings.Join(v, " ")))
+		command = util.Command{Command0: v[0], CommandArgs: v[1:]}
+	} else if len(os.Args) == 3 && os.Args[1] == "-c" {
+		command = util.Command{Command0: "bash", CommandArgs: []string{"-c", os.Args[2]}}
+	} else {
+		command = util.Command{Command0: os.Args[1], CommandArgs: os.Args[2:]}
+	}
+
+	replaceThisProcess(db, logger, command, quarantineRepository)
+
+}
+
+func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, quarantineRepository quarantine.QuarantineRepository) {
 	session := util.Session{Db: db, Logger: logger}
-	command := util.Command{Command0: os.Args[1], CommandArgs: os.Args[2:]}
 
 	sessionModel := quarantine.NewSessionUoW(&session, command)
 	//
 	// ...
-
-	quarantineRepository := quarantine.QuarantineRepository{Db: session.Db}
 
 	listenPorts, err := quarantine.ListenPortRangeFromEnv()
 	if err != nil {
@@ -79,5 +100,4 @@ func main() {
 	}(), slices.Concat([]string{command.Command0}, command.CommandArgs), os.Environ()); err != nil {
 		panic(err)
 	}
-
 }
