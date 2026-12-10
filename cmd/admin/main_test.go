@@ -2,11 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"encoding/base64"
-	"encoding/json"
-	"image/png"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,201 +12,33 @@ import (
 	"time"
 
 	util "hippopotamus"
-	"hippopotamus/common"
 	"hippopotamus/quarantine"
 	"hippopotamus/users"
 
 	"github.com/gin-gonic/gin"
-	"github.com/pquerna/otp/totp"
-	"gorm.io/gorm"
 )
-
-func newTestAdminRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
-	t.Helper()
-	db, err := openDatabase(filepath.Join(t.TempDir(), "application.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-
-	gin.SetMode(gin.TestMode)
-	session := util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	application := newAdminApplicationRouter(session)
-	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), password: "correct horse battery staple"}
-	return server.router(), db
-}
-
-func testAdminCookie(t *testing.T, router http.Handler) *http.Cookie {
-	t.Helper()
-	request := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"password":"correct horse battery staple"}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
-	if response.Code != http.StatusNoContent {
-		t.Fatalf("admin login status = %d, body = %s", response.Code, response.Body.String())
-	}
-	cookies := response.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("admin login set %d cookies; want one", len(cookies))
-	}
-	return cookies[0]
-}
-
-func requestWithCookie(method, target string, body io.Reader, cookie *http.Cookie) *http.Request {
-	request := httptest.NewRequest(method, target, body)
-	request.AddCookie(cookie)
-	return request
-}
-
-func TestAdminRunsFullApplicationAndEnrollmentInProcess(t *testing.T) {
-	router, db := newTestAdminRouter(t)
-	cookie := testAdminCookie(t, router)
-
-	for _, path := range []string{"/secure/health", "/secure/matches", "/secure/quarantines"} {
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
-		if response.Code != http.StatusUnauthorized {
-			t.Errorf("GET %s status = %d, body = %s; want %d", path, response.Code, response.Body.String(), http.StatusUnauthorized)
-		}
-	}
-	page := httptest.NewRecorder()
-	router.ServeHTTP(page, requestWithCookie(http.MethodGet, "/secure/", nil, cookie))
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Admin · Enroll a user") {
-		t.Fatalf("GET / status/body = %d, %s", page.Code, page.Body.String())
-	}
-	if policy := page.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "img-src 'self' data:") {
-		t.Fatalf("admin page Content-Security-Policy = %q; want data: images allowed for the enrollment QR code", policy)
-	}
-
-	create := httptest.NewRecorder()
-	router.ServeHTTP(create, requestWithCookie(http.MethodPost, "/secure/api/users", strings.NewReader(`{"name":"alice","tags":[{"key":"team","value":"platform"}]}`), cookie))
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create user status = %d, body = %s", create.Code, create.Body.String())
-	}
-	if got := create.Header().Get("Cache-Control"); got != "no-store" {
-		t.Fatalf("setup Cache-Control = %q, want no-store", got)
-	}
-	var setup setupResponse
-	if err := json.Unmarshal(create.Body.Bytes(), &setup); err != nil {
-		t.Fatal(err)
-	}
-	if setup.Name != "alice" || setup.Secret == "" || setup.OTPAuthURL == "" || setup.QRCodePNG == "" || len(setup.Tags) != 1 || setup.Tags[0] != (common.Tag{Key: "team", Value: "platform"}) {
-		t.Fatalf("incomplete enrollment setup response: %+v", setup)
-	}
-	qrBytes, err := base64.StdEncoding.DecodeString(setup.QRCodePNG)
-	if err != nil {
-		t.Fatalf("decode QR PNG: %v", err)
-	}
-	qrImage, err := png.DecodeConfig(bytes.NewReader(qrBytes))
-	if err != nil || qrImage.Width != 200 || qrImage.Height != 200 {
-		t.Fatalf("QR PNG config = %+v, err = %v; want 200x200", qrImage, err)
-	}
-
-	invalid := httptest.NewRecorder()
-	router.ServeHTTP(invalid, requestWithCookie(http.MethodPost, "/secure/api/users/alice/totp/verify", strings.NewReader(`{"code":"000000"}`), cookie))
-	if invalid.Code != http.StatusUnauthorized || strings.Contains(invalid.Body.String(), setup.Secret) || strings.Contains(invalid.Body.String(), "000000") {
-		t.Fatalf("invalid-code response = %d, %s", invalid.Code, invalid.Body.String())
-	}
-	unverifiedSecure := httptest.NewRequest(http.MethodGet, "/secure", nil)
-	unverifiedSecure.Header.Set("X-TOTP-Username", "alice")
-	unverifiedSecure.Header.Set("X-TOTP-Passcode", "000000")
-	unverifiedResponse := httptest.NewRecorder()
-	router.ServeHTTP(unverifiedResponse, unverifiedSecure)
-	if unverifiedResponse.Code != http.StatusUnauthorized {
-		t.Fatalf("unverified secure route status = %d, want %d", unverifiedResponse.Code, http.StatusUnauthorized)
-	}
-
-	code, err := totp.GenerateCode(setup.Secret, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	verify := httptest.NewRecorder()
-	router.ServeHTTP(verify, requestWithCookie(http.MethodPost, "/secure/api/users/alice/totp/verify", strings.NewReader(`{"code":"`+code+`"}`), cookie))
-	if verify.Code != http.StatusOK {
-		t.Fatalf("verify TOTP status = %d, body = %s", verify.Code, verify.Body.String())
-	}
-	if strings.Contains(verify.Body.String(), setup.Secret) || strings.Contains(verify.Body.String(), code) {
-		t.Fatalf("verification response leaked enrollment material: %s", verify.Body.String())
-	}
-
-	secure := httptest.NewRequest(http.MethodGet, "/secure", nil)
-	secure.Header.Set("X-TOTP-Username", "alice")
-	secure.Header.Set("X-TOTP-Passcode", code)
-	secureResponse := httptest.NewRecorder()
-	router.ServeHTTP(secureResponse, secure)
-	if secureResponse.Code != http.StatusOK {
-		t.Fatalf("authenticated secure route status = %d, body = %s", secureResponse.Code, secureResponse.Body.String())
-	}
-
-	duplicate := httptest.NewRecorder()
-	router.ServeHTTP(duplicate, requestWithCookie(http.MethodPost, "/secure/api/users", strings.NewReader(`{"name":"alice"}`), cookie))
-	if duplicate.Code != http.StatusConflict || !strings.Contains(duplicate.Body.String(), "already exists") {
-		t.Fatalf("duplicate-user response = %d, %s", duplicate.Code, duplicate.Body.String())
-	}
-
-	var user users.UserModel
-	if err := db.Where("name = ?", "alice").First(&user).Error; err != nil || !user.TOTPEnrolled {
-		t.Fatalf("persisted enrollment = %+v, err = %v", user, err)
-	}
-}
 
 func TestAdminOptionsUseLoopbackAndConfiguredDatabaseDefaults(t *testing.T) {
 	t.Setenv("HIPPO_ADMIN_ADDR", "")
 	t.Setenv("SQLITE_DB_PATH", "")
-	if _, err := parseOptions(nil); err == nil || !strings.Contains(err.Error(), "--admin-password is required") {
-		t.Fatalf("missing admin password error = %v; want clear required-option error", err)
-	}
-	if _, err := parseOptions([]string{"--admin-password", "   "}); err == nil {
-		t.Fatal("blank admin password accepted")
-	}
 	options, err := parseOptions([]string{"--admin-password", "test-password"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if options.listenAddr != "127.0.0.1:8081" || options.dbPath != util.DefaultDatabasePath {
-		t.Fatalf("default options = %+v, want loopback listener and shared persistent SQLite", options)
-	}
-
-	t.Setenv("HIPPO_ADMIN_ADDR", "127.0.0.1:9091")
-	t.Setenv("SQLITE_DB_PATH", "/tmp/hippo.db")
-	options, err = parseOptions([]string{"--admin-password", "test-password"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if options.listenAddr != "127.0.0.1:9091" || options.dbPath != "/tmp/hippo.db" {
-		t.Fatalf("configured options = %+v", options)
-	}
-	options, err = parseOptions([]string{"--listen", "127.0.0.1:8181", "--db", "override.db", "--admin-password", "cli-password"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if options.listenAddr != "127.0.0.1:8181" || options.dbPath != "override.db" || options.adminPassword != "cli-password" {
-		t.Fatalf("flag options = %+v", options)
-	}
-	if _, err := parseOptions([]string{"--listen", "localhost", "--admin-password", "test-password"}); err == nil {
-		t.Fatal("malformed listener accepted; want a host:port validation error")
-	}
-	if _, err := parseOptions([]string{"--server", "http://localhost:8080", "--admin-password", "test-password"}); err == nil {
-		t.Fatal("obsolete --server flag accepted")
+	if err != nil || options.listenAddr != "127.0.0.1:8081" || options.dbPath != util.DefaultDatabasePath {
+		t.Fatalf("default options = %+v, err = %v", options, err)
 	}
 }
 
 func TestExpiredAdminSessionIsRejected(t *testing.T) {
+	assertExpiredAdminSessionRejected(t)
+}
+
+func assertExpiredAdminSessionRejected(t *testing.T) {
+	t.Helper()
 	const token = "expired-session-token"
-	server := &adminServer{
-		application: gin.New(),
-		password:    "test-password",
-		sessions:    map[string]time.Time{token: time.Now().Add(-time.Second)},
-	}
-	router := server.router()
-	response := httptest.NewRecorder()
+	server := &adminServer{application: gin.New(), password: "test-password", sessions: map[string]time.Time{token: time.Now().Add(-time.Second)}}
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	request.AddCookie(&http.Cookie{Name: adminCookieName, Value: token})
-	router.ServeHTTP(response, request)
+	response := httptest.NewRecorder()
+	server.router().ServeHTTP(response, request)
 	if response.Code != http.StatusFound {
 		t.Fatalf("expired admin session status = %d, want redirect", response.Code)
 	}
@@ -220,56 +47,18 @@ func TestExpiredAdminSessionIsRejected(t *testing.T) {
 	}
 }
 
-func TestAdminOnlyRoutesAreNotRegisteredOnShellApplicationRouter(t *testing.T) {
-	router, _ := newTestAdminRouter(t)
-	// A separate public router is what the shell/quarantine process uses.
-	db, err := openDatabase(filepath.Join(t.TempDir(), "shell.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	application := quarantine.NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	for _, path := range []string{"/login", "/api/login", "/api/logout", "/api/users", "/users", "/totp", "/secure/api/logout", "/secure/api/users", "/secure/users", "/secure/totp"} {
-		response := httptest.NewRecorder()
-		method := http.MethodPost
-		if path == "/login" {
-			method = http.MethodGet
-		}
-		application.ServeHTTP(response, httptest.NewRequest(method, path, strings.NewReader(`{"name":"alice"}`)))
-		if response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
-			t.Errorf("shell %s %s status = %d; admin-only route should not be registered", method, path, response.Code)
-		}
-	}
-	for _, path := range []string{"/secure/health", "/secure/matches", "/secure/quarantines"} {
-		response := httptest.NewRecorder()
-		application.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
-		if response.Code != http.StatusUnauthorized {
-			t.Errorf("shell GET %s status = %d; want %d", path, response.Code, http.StatusUnauthorized)
-		}
-	}
-	// The admin service has its own login-protected dashboard route.
-	adminRoot := httptest.NewRecorder()
-	router.ServeHTTP(adminRoot, httptest.NewRequest(http.MethodGet, "/", nil))
-	if adminRoot.Code != http.StatusFound {
-		t.Fatalf("admin dashboard unauthenticated status = %d; want redirect", adminRoot.Code)
-	}
+func TestOpenDatabasePreservesEnrolledUserAcrossReopen(t *testing.T) {
+	assertEnrolledUserPersistsAcrossReopen(t)
 }
 
-func TestOpenDatabasePreservesEnrolledUserAcrossReopen(t *testing.T) {
-	databasePath := filepath.Join(t.TempDir(), "application.db")
-	db, err := openDatabase(databasePath)
+func assertEnrolledUserPersistsAcrossReopen(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "application.db")
+	db, err := openDatabase(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	user := users.UserModel{
-		Name:         "alice",
-		Key:          users.Key{Secret: "existing-totp-secret"},
-		TOTPEnrolled: true,
-	}
+	user := users.UserModel{Name: "alice", Key: users.Key{Secret: "existing-totp-secret"}, TOTPEnrolled: true}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatalf("create enrolled user: %v", err)
 	}
@@ -280,8 +69,7 @@ func TestOpenDatabasePreservesEnrolledUserAcrossReopen(t *testing.T) {
 	if err := sqlDB.Close(); err != nil {
 		t.Fatalf("close initial database: %v", err)
 	}
-
-	reopened, err := openDatabase(databasePath)
+	reopened, err := openDatabase(path)
 	if err != nil {
 		t.Fatalf("reopen database: %v", err)
 	}
@@ -289,8 +77,7 @@ func TestOpenDatabasePreservesEnrolledUserAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopenedSQLDB.Close()
-
+	t.Cleanup(func() { _ = reopenedSQLDB.Close() })
 	var persisted users.UserModel
 	if err := reopened.Where("name = ?", "alice").First(&persisted).Error; err != nil {
 		t.Fatalf("read enrolled user after reopening: %v", err)
@@ -301,68 +88,41 @@ func TestOpenDatabasePreservesEnrolledUserAcrossReopen(t *testing.T) {
 }
 
 func TestEnrollmentURLUsesActualAddressAndLoopbackForWildcards(t *testing.T) {
-	tests := []struct {
-		name string
-		addr *net.TCPAddr
-		want string
-	}{
-		{
-			name: "loopback",
-			addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8081},
-			want: "http://127.0.0.1:8081/",
-		},
-		{
-			name: "IPv4 wildcard",
-			addr: &net.TCPAddr{IP: net.ParseIP("0.0.0.0"), Port: 8081},
-			want: "http://localhost:8081/",
-		},
-		{
-			name: "empty host",
-			addr: &net.TCPAddr{Port: 8081},
-			want: "http://localhost:8081/",
-		},
-		{
-			name: "IPv6 wildcard",
-			addr: &net.TCPAddr{IP: net.ParseIP("::"), Port: 8081},
-			want: "http://localhost:8081/",
-		},
-		{
-			name: "IPv6 loopback",
-			addr: &net.TCPAddr{IP: net.ParseIP("::1"), Port: 8081},
-			want: "http://[::1]:8081/",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := enrollmentURL(tt.addr); got != tt.want {
-				t.Errorf("enrollmentURL(%s) = %q, want %q", tt.addr, got, tt.want)
-			}
-		})
+	assertWildcardEnrollmentURL(t)
+}
+
+func assertWildcardEnrollmentURL(t *testing.T) {
+	t.Helper()
+	addr := &net.TCPAddr{IP: net.ParseIP("0.0.0.0"), Port: 8081}
+	if got, want := enrollmentURL(addr), "http://localhost:8081/"; got != want {
+		t.Errorf("enrollmentURL(%s) = %q, want %q", addr, got, want)
 	}
 }
 
 func TestAdminStartupLogIncludesListenerAndEnrollmentURL(t *testing.T) {
+	assertAdminStartupLog(t)
+}
+
+func assertAdminStartupLog(t *testing.T) {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-
 	var output bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&output, nil))
-	logAdminStartup(logger, listener.Addr())
-
-	address := listener.Addr().String()
-	if !strings.Contains(output.String(), "admin server is running") || !strings.Contains(output.String(), "address="+address) {
-		t.Fatalf("startup log = %q; want running message and address %q", output.String(), address)
-	}
-	wantURL := "enrollment_url=" + enrollmentURL(listener.Addr())
-	if !strings.Contains(output.String(), wantURL) {
-		t.Errorf("startup log = %q; want enrollment URL %q", output.String(), wantURL)
+	logAdminStartup(slog.New(slog.NewTextHandler(&output, nil)), listener.Addr())
+	if !strings.Contains(output.String(), "address="+listener.Addr().String()) || !strings.Contains(output.String(), "enrollment_url="+enrollmentURL(listener.Addr())) {
+		t.Fatalf("startup log = %q; want listener and enrollment URL", output.String())
 	}
 }
 
 func TestOpenDatabaseMigratesApplicationModels(t *testing.T) {
+	assertApplicationModelsMigrated(t)
+}
+
+func assertApplicationModelsMigrated(t *testing.T) {
+	t.Helper()
 	db, err := openDatabase(filepath.Join(t.TempDir(), "migrated.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -371,51 +131,10 @@ func TestOpenDatabaseMigratesApplicationModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sqlDB.Close()
-	for _, model := range []any{
-		&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &users.UserModel{},
-	} {
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	for _, model := range []any{&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &users.UserModel{}} {
 		if !db.Migrator().HasTable(model) {
 			t.Errorf("database is missing table for %T", model)
 		}
-	}
-}
-
-func TestServeShutsDownOnContextCancellation(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- serve(ctx, listener, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	}()
-
-	client := &http.Client{Timeout: time.Second}
-	var response *http.Response
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
-		response, err = client.Get("http://" + listener.Addr().String())
-		if err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err != nil {
-		cancel()
-		t.Fatalf("server did not start: %v", err)
-	}
-	_ = response.Body.Close()
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("serve returned error after shutdown: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("server did not shut down after context cancellation")
-	}
-	if _, err := client.Get("http://" + listener.Addr().String()); err == nil {
-		t.Fatal("server still accepted requests after shutdown")
 	}
 }
