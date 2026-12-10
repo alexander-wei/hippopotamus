@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -37,6 +38,7 @@ import (
 	"github.com/pquerna/otp"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	_ "modernc.org/sqlite"
 )
 
@@ -155,7 +157,7 @@ func logAdminStartup(logger *slog.Logger, addr net.Addr) {
 }
 
 func openDatabase(path string) (*gorm.DB, error) {
-	db, err := gorm.Open(sqlite.New(sqlite.Config{DriverName: "sqlite", DSN: path}), &gorm.Config{})
+	db, err := gorm.Open(sqlite.New(sqlite.Config{DriverName: "sqlite", DSN: path}), &gorm.Config{Logger: gormlogger.New(log.New(os.Stderr, "\r\n", log.LstdFlags), gormlogger.Config{SlowThreshold: 200 * time.Millisecond, LogLevel: gormlogger.Warn, IgnoreRecordNotFoundError: true, ParameterizedQueries: true})})
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +171,7 @@ func openDatabase(path string) (*gorm.DB, error) {
 		sqlDB.SetMaxOpenConns(1)
 		sqlDB.SetMaxIdleConns(1)
 	}
-	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &users.UserModel{}); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}); err != nil {
 		if sqlDB, dbErr := db.DB(); dbErr == nil {
 			_ = sqlDB.Close()
 		}
@@ -266,6 +268,10 @@ func (s *adminServer) router() *gin.Engine {
 	router.GET("/api/quarantines", s.requireAdminSession(), s.listQuarantines)
 	router.GET("/api/quarantines/:id", s.requireAdminSession(), s.getQuarantine)
 	router.PUT("/api/quarantines/:id/tags", s.requireAdminSession(), s.updateQuarantineTags)
+	router.GET("/api/quarantine-webhooks", s.requireAdminSession(), s.listQuarantineWebhookConfigs)
+	router.POST("/api/quarantine-webhooks", s.requireAdminSession(), s.createQuarantineWebhookConfig)
+	router.PUT("/api/quarantine-webhooks/:id", s.requireAdminSession(), s.updateQuarantineWebhookConfig)
+	router.DELETE("/api/quarantine-webhooks/:id", s.requireAdminSession(), s.deleteQuarantineWebhookConfig)
 	router.POST("/api/users", s.requireAdminSession(), s.createUser)
 	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), protection.Middleware(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.

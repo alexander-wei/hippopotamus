@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/alexander-wei/hippopotamus/blob/main/docs/quarantine-webhook.schema.json",
+  "title": "Hippopotamus quarantine webhook event",
+  "description": "A session.quarantined event delivered to the configured endpoint.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event", "occurred_at", "session_id"],
+  "properties": {
+    "event": {
+      "const": "session.quarantined"
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "The event occurrence time in UTC, formatted as RFC 3339."
+    },
+    "session_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The quarantined session's UUID."
+    }
+  }
+}

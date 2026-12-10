@@ -59,7 +59,8 @@ func newApplicationRouter(controller Controller, session util.Session) *gin.Engi
 
 	app.GET("/sessions/:uuid", controller.GetSession)
 	app.GET("/sessions/:uuid/release", controller.ReleaseSessionFlow)
-	app.GET("/sessions/:uuid/allow", protection.Middleware(), users.TotpMiddleware(session.Db), controller.AllowSession)
+	app.POST("/sessions/:uuid/release/details", noStore(), protection.Middleware(), users.TotpMiddleware(session.Db), controller.ReleaseSessionDetails)
+	app.GET("/sessions/:uuid/allow", noStore(), protection.Middleware(), users.TotpMiddleware(session.Db), controller.AllowSession)
 
 	app.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "OK")
