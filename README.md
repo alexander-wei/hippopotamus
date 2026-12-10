@@ -24,13 +24,13 @@ The dashboard navigation provides the following workflows:
 - **Match rules:** create, inspect, edit, and delete regular-expression match rules. The server validates patterns before saving. Use **Edit tags** to manage the rule's shared key/value tags.
 - **Sessions:** browse paginated session records, inspect command details, filter by UUID or tags, edit tags, and explicitly confirm a quarantine-release action. Sessions are operational records; the CMS does not create them.
 - **Quarantines:** browse paginated quarantine records and their session/match details, filter by session UUID or tags, edit tags, and release the associated session after confirmation.
-- **Quarantine webhook:** view and update the saved endpoint URL and configurable request headers. The settings API validates submissions and reports errors in the CMS.
+- **Webhook:** add, edit, and delete quarantine notification destinations, including each endpoint URL and its configurable request headers. Remove every destination to disable webhook notifications.
 
 Tag editors accept key/value pairs, reject blank or duplicate keys, and allow clearing all tags. API and validation errors appear in the dashboard. Deleting users or rules, resetting/revoking TOTP, and releasing a session require an explicit confirmation.
 
-The authenticated `/api/quarantine-webhook` API manages the single quarantine notification destination. `GET` returns `configured`, `endpoint_url`, and a `headers` object (empty values when not configured); `POST` creates it and `PUT` creates or replaces it. Send JSON such as `{"endpoint_url":"https://example.com/hook","headers":{"Authorization":"Bearer …","X-Source":"hippopotamus"}}`. URLs must be absolute HTTP(S) URLs without credentials or fragments; header names and values are validated. Header values are only available on authenticated responses and are not written to application logs.
+The authenticated `/api/quarantine-webhooks` collection manages zero or more quarantine notification destinations. `GET` returns a list; `POST` adds a destination with JSON such as `{"endpoint_url":"https://example.com/hook","headers":{"Authorization":"Bearer …","X-Source":"hippopotamus"}}`. Use `PUT /api/quarantine-webhooks/:id` to edit an item and `DELETE /api/quarantine-webhooks/:id` to remove it. An empty list disables notifications. URLs must be absolute HTTP(S) URLs without credentials or fragments; header names and values are validated. Header values are only available on authenticated responses and are never written to application logs.
 
-When a session is quarantined, the configured endpoint receives the `session.quarantined` event. See [the webhook payload, example, and JSON Schema](docs/quarantine-webhook.md).
+When a session is quarantined, each configured endpoint receives the `session.quarantined` event. See [the webhook payload, example, and JSON Schema](docs/quarantine-webhook.md).
 
 The admin service initializes and migrates the SQLite database on startup without deleting existing user or TOTP enrollment data. A separately started shell/API server is not required to use the CMS. Application routes that remain public are separate from the admin-only management routes.
 

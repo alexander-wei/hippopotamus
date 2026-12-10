@@ -10,17 +10,17 @@ import (
 )
 
 const (
-	quarantineWebhookConfigID = 1
 	maxWebhookEndpointLength  = 2048
 	maxWebhookHeaderCount     = 100
 	maxWebhookHeaderNameSize  = 256
 	maxWebhookHeaderValueSize = 8192
 )
 
-// QuarantineWebhookConfig is the single configured destination for quarantine
+// QuarantineWebhookConfig is a configured destination for quarantine
 // notifications. Header values are returned only from the authenticated admin
 // API and are never included in validation errors.
 type QuarantineWebhookConfig struct {
+	ID          uint              `json:"id"`
 	EndpointURL string            `json:"endpoint_url"`
 	Headers     map[string]string `json:"headers"`
 }
@@ -96,45 +96,69 @@ func validWebhookHeaderName(name string) bool {
 	return true
 }
 
-// LoadQuarantineWebhookConfig reads the singleton destination for the delivery
-// path. The bool is false when no endpoint has been configured.
-func LoadQuarantineWebhookConfig(db *gorm.DB) (QuarantineWebhookConfig, bool, error) {
-	var model QuarantineWebhookConfigModel
-	if err := db.First(&model, quarantineWebhookConfigID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return QuarantineWebhookConfig{Headers: map[string]string{}}, false, nil
-		}
-		return QuarantineWebhookConfig{}, false, err
+// LoadQuarantineWebhookConfigs reads all configured destinations. An empty
+// slice means webhook delivery is disabled.
+func LoadQuarantineWebhookConfigs(db *gorm.DB) ([]QuarantineWebhookConfig, error) {
+	var models []QuarantineWebhookConfigModel
+	if err := db.Order("id").Find(&models).Error; err != nil {
+		return nil, err
 	}
-	return configFromModel(model), true, nil
+	configs := make([]QuarantineWebhookConfig, 0, len(models))
+	for _, model := range models {
+		configs = append(configs, configFromModel(model))
+	}
+	return configs, nil
 }
 
-// SaveQuarantineWebhookConfig persists or replaces the singleton destination.
+// SaveQuarantineWebhookConfig updates an existing destination.
 func SaveQuarantineWebhookConfig(db *gorm.DB, config QuarantineWebhookConfig) error {
 	if err := config.Validate(); err != nil {
 		return err
 	}
-	return db.Save(&QuarantineWebhookConfigModel{
-		ID:          quarantineWebhookConfigID,
+	model := QuarantineWebhookConfigModel{
+		ID:          config.ID,
 		EndpointURL: config.EndpointURL,
 		Headers:     copyWebhookHeaders(config.Headers),
-	}).Error
+	}
+	result := db.Model(&model).Where("id = ?", config.ID).Select("EndpointURL", "Headers").Updates(&model)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
-// CreateQuarantineWebhookConfig creates the singleton destination if it does not exist.
-func CreateQuarantineWebhookConfig(db *gorm.DB, config QuarantineWebhookConfig) error {
+// CreateQuarantineWebhookConfig persists a new destination and returns its ID.
+func CreateQuarantineWebhookConfig(db *gorm.DB, config QuarantineWebhookConfig) (QuarantineWebhookConfig, error) {
 	if err := config.Validate(); err != nil {
-		return err
+		return QuarantineWebhookConfig{}, err
 	}
-	return db.Create(&QuarantineWebhookConfigModel{
-		ID:          quarantineWebhookConfigID,
+	model := QuarantineWebhookConfigModel{
 		EndpointURL: config.EndpointURL,
 		Headers:     copyWebhookHeaders(config.Headers),
-	}).Error
+	}
+	if err := db.Create(&model).Error; err != nil {
+		return QuarantineWebhookConfig{}, err
+	}
+	return configFromModel(model), nil
+}
+
+// DeleteQuarantineWebhookConfig removes one destination.
+func DeleteQuarantineWebhookConfig(db *gorm.DB, id uint) error {
+	result := db.Delete(&QuarantineWebhookConfigModel{}, id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func configFromModel(model QuarantineWebhookConfigModel) QuarantineWebhookConfig {
-	return QuarantineWebhookConfig{EndpointURL: model.EndpointURL, Headers: copyWebhookHeaders(model.Headers)}
+	return QuarantineWebhookConfig{ID: model.ID, EndpointURL: model.EndpointURL, Headers: copyWebhookHeaders(model.Headers)}
 }
 
 func copyWebhookHeaders(headers map[string]string) map[string]string {

@@ -268,9 +268,10 @@ func (s *adminServer) router() *gin.Engine {
 	router.GET("/api/quarantines", s.requireAdminSession(), s.listQuarantines)
 	router.GET("/api/quarantines/:id", s.requireAdminSession(), s.getQuarantine)
 	router.PUT("/api/quarantines/:id/tags", s.requireAdminSession(), s.updateQuarantineTags)
-	router.GET("/api/quarantine-webhook", s.requireAdminSession(), s.getQuarantineWebhookConfig)
-	router.POST("/api/quarantine-webhook", s.requireAdminSession(), s.createQuarantineWebhookConfig)
-	router.PUT("/api/quarantine-webhook", s.requireAdminSession(), s.updateQuarantineWebhookConfig)
+	router.GET("/api/quarantine-webhooks", s.requireAdminSession(), s.listQuarantineWebhookConfigs)
+	router.POST("/api/quarantine-webhooks", s.requireAdminSession(), s.createQuarantineWebhookConfig)
+	router.PUT("/api/quarantine-webhooks/:id", s.requireAdminSession(), s.updateQuarantineWebhookConfig)
+	router.DELETE("/api/quarantine-webhooks/:id", s.requireAdminSession(), s.deleteQuarantineWebhookConfig)
 	router.POST("/api/users", s.requireAdminSession(), s.createUser)
 	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), protection.Middleware(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.
