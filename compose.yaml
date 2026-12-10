@@ -1,0 +1,12 @@
+services:
+  ssh-server:
+    build:
+      context: .
+      dockerfile: ./cmd/shell/Dockerfile
+    environment:
+      - PASSWORD_ACCESS=true #optional
+      - USER_PASSWORD=password #optional
+      - USER_NAME=hippo #optional
+    ports:
+      - 2222:2222
+    restart: unless-stopped
