@@ -7,15 +7,24 @@ import (
 	"github.com/go-openapi/testify/v2/assert"
 )
 
-var Model MatchModel = MatchModel{
-	Tags:    common.Tags{},
-	Pattern: "^content$",
-}
-
 func TestDoesMatch(t *testing.T) {
-	assert.True(t, Model.Match("content"))
+	// Arrange.
+	model := MatchModel{Tags: common.Tags{}, Pattern: "^content$"}
+
+	// Act.
+	matched := model.Match("content")
+
+	// Assert.
+	assert.True(t, matched)
 }
 
 func TestDoesNotMatch(t *testing.T) {
-	assert.False(t, Model.Match("content "))
+	// Arrange.
+	model := MatchModel{Tags: common.Tags{}, Pattern: "^content$"}
+
+	// Act.
+	matched := model.Match("content ")
+
+	// Assert.
+	assert.False(t, matched)
 }

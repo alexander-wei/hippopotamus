@@ -17,6 +17,7 @@ func (selectedListener) Close() error              { return nil }
 func (selectedListener) Addr() net.Addr            { return &net.TCPAddr{Port: 1235} }
 
 func TestConfiguredListenPortRangeDefaults(t *testing.T) {
+	// Arrange.
 	for _, name := range []string{listenPortStartEnv, listenPortEndEnv} {
 		value, wasSet := os.LookupEnv(name)
 		if err := os.Unsetenv(name); err != nil {
@@ -31,10 +32,12 @@ func TestConfiguredListenPortRangeDefaults(t *testing.T) {
 		})
 	}
 
+	// Act.
 	got, err := ListenPortRangeFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Assert.
 	want := ListenPortRange{Start: 49152, End: 65535}
 	if got != want {
 		t.Fatalf("default range = %+v, want %+v", got, want)
@@ -42,21 +45,27 @@ func TestConfiguredListenPortRangeDefaults(t *testing.T) {
 }
 
 func TestConfiguredListenPortRange(t *testing.T) {
+	// Arrange.
 	t.Setenv(listenPortStartEnv, "1234")
 	t.Setenv(listenPortEndEnv, "1236")
 
+	// Act.
 	got, err := ListenPortRangeFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Assert.
 	if got != (ListenPortRange{Start: 1234, End: 1236}) {
 		t.Fatalf("configured range = %+v, want 1234-1236", got)
 	}
 }
 
 func TestConfiguredListenPortRangeRejectsInvalidValues(t *testing.T) {
+	// Arrange.
 	t.Setenv(listenPortStartEnv, "8081")
 	t.Setenv(listenPortEndEnv, "8080")
+
+	// Act and assert.
 	if _, err := ListenPortRangeFromEnv(); err == nil || !strings.Contains(err.Error(), "must not exceed") {
 		t.Fatalf("ListenPortRangeFromEnv() error = %v, want start/end validation error", err)
 	}
@@ -68,6 +77,7 @@ func TestConfiguredListenPortRangeRejectsInvalidValues(t *testing.T) {
 }
 
 func TestValidateListenPortRangeRejectsOutOfBounds(t *testing.T) {
+	// Arrange.
 	for _, tc := range []struct {
 		name       string
 		start, end int
@@ -76,6 +86,7 @@ func TestValidateListenPortRangeRejectsOutOfBounds(t *testing.T) {
 		{name: "end over maximum", start: 1, end: 65536},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Act and assert.
 			if _, err := validateListenPortRange(tc.start, tc.end); err == nil {
 				t.Fatal("expected invalid port range error")
 			}
@@ -84,9 +95,11 @@ func TestValidateListenPortRangeRejectsOutOfBounds(t *testing.T) {
 }
 
 func TestListenWithinPortRangeUsesFirstAvailablePort(t *testing.T) {
+	// Arrange.
 	portRange := ListenPortRange{Start: 1234, End: 1236}
 	var attempts []int
 	wantListener := selectedListener{}
+	// Act.
 	listener, err := listenWithinPortRange(portRange, func(port int) (net.Listener, error) {
 		attempts = append(attempts, port)
 		if port < 1235 {
@@ -97,6 +110,7 @@ func TestListenWithinPortRangeUsesFirstAvailablePort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Assert.
 	if listener != wantListener {
 		t.Fatalf("selected listener = %v, want %v", listener, wantListener)
 	}
@@ -106,12 +120,15 @@ func TestListenWithinPortRangeUsesFirstAvailablePort(t *testing.T) {
 }
 
 func TestListenWithinPortRangeReportsExhaustion(t *testing.T) {
+	// Arrange.
 	portRange := ListenPortRange{Start: 9000, End: 9002}
 	var attempts []int
+	// Act.
 	_, err := listenWithinPortRange(portRange, func(port int) (net.Listener, error) {
 		attempts = append(attempts, port)
 		return nil, errors.New("address already in use")
 	})
+	// Assert.
 	if err == nil || !strings.Contains(err.Error(), "9000-9002") || !strings.Contains(err.Error(), "address already in use") {
 		t.Fatalf("listenWithinPortRange() error = %v, want exhausted-range error", err)
 	}
@@ -121,11 +138,14 @@ func TestListenWithinPortRangeReportsExhaustion(t *testing.T) {
 }
 
 func TestListenWithinPortRangeRejectsInvalidRangeBeforeListening(t *testing.T) {
+	// Arrange.
 	called := false
+	// Act.
 	_, err := listenWithinPortRange(ListenPortRange{Start: 8081, End: 8080}, func(int) (net.Listener, error) {
 		called = true
 		return nil, nil
 	})
+	// Assert.
 	if err == nil {
 		t.Fatal("expected invalid range error")
 	}

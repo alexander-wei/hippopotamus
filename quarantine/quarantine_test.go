@@ -26,6 +26,7 @@ func openTestDB(dsn string) (*gorm.DB, error) {
 }
 
 func TestMain(m *testing.M) {
+	// Arrange.
 	Logger := slog.New(
 		slog.NewTextHandler(
 			os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug},
@@ -47,6 +48,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 
+	// Seed shared fixtures for the package tests.
 	Db.Create(&MatchModel{
 		Pattern: "^content$",
 	})
@@ -55,15 +57,20 @@ func TestMain(m *testing.M) {
 	Session = *NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content", CommandArgs: []string{}})
 	AnotherSession = *NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content ", CommandArgs: []string{}})
 
+	// Act.
 	os.Exit(m.Run())
 }
 
 func TestQuarantineLookup(t *testing.T) {
+	// Arrange.
 	repo := QuarantineRepository{Db}
+	// Act and assert.
 	assert.NotEmpty(t, repo.LookupSession(Session.Uuid))
 }
 
 func TestNotQuarantineLookup(t *testing.T) {
+	// Arrange.
 	repo := QuarantineRepository{Db}
+	// Act and assert.
 	assert.Empty(t, repo.LookupSession(AnotherSession.Uuid))
 }
