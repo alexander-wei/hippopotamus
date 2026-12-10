@@ -51,23 +51,24 @@ func NewApplicationRouter(session util.Session) *gin.Engine {
 func newApplicationRouter(controller Controller, session util.Session) *gin.Engine {
 	app := gin.Default()
 	protection := security.NewProtection(security.DefaultConfig())
-	app.POST("/matches", controller.CreateMatch)
-	app.GET("/matches", controller.GetMatches)
+	secure := app.Group("/secure", noStore(), protection.Middleware(), users.TotpMiddleware(session.Db))
+	secure.POST("/matches", controller.CreateMatch)
+	secure.GET("/matches", controller.GetMatches)
 
-	app.GET("/quarantines/:id", controller.GetQuarantine)
-	app.GET("/quarantines", controller.GetQuarantines)
+	secure.GET("/quarantines/:id", controller.GetQuarantine)
+	secure.GET("/quarantines", controller.GetQuarantines)
 
-	app.GET("/sessions/:uuid", controller.GetSession)
+	secure.GET("/sessions/:uuid", controller.GetSession)
 	app.GET("/sessions/:uuid/release", controller.ReleaseSessionFlow)
-	app.POST("/sessions/:uuid/release/details", noStore(), protection.Middleware(), users.TotpMiddleware(session.Db), controller.ReleaseSessionDetails)
-	app.GET("/sessions/:uuid/allow", noStore(), protection.Middleware(), users.TotpMiddleware(session.Db), controller.AllowSession)
+	secure.POST("/sessions/:uuid/release/details", controller.ReleaseSessionDetails)
+	secure.GET("/sessions/:uuid/allow", controller.AllowSession)
 
-	app.GET("/health", func(c *gin.Context) {
+	secure.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "OK")
 	}) //}
 
 	userC := users.Controller{Session: session}
-	app.GET("/secure", protection.Middleware(), users.TotpMiddleware(session.Db), userC.SecureRoute)
+	secure.GET("", userC.SecureRoute)
 
 	return app
 }

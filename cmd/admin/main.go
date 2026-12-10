@@ -243,41 +243,43 @@ func (s *adminServer) router() *gin.Engine {
 	protection := security.NewProtection(security.DefaultConfig())
 	router.GET("/login", s.loginPage)
 	router.POST("/api/login", protection.Middleware(), s.login)
-	router.POST("/api/logout", s.logout)
-	router.GET("/", s.requireAdminSession(), func(c *gin.Context) {
+	router.GET("/", s.requireAdminSession(), func(c *gin.Context) { c.Redirect(http.StatusFound, "/secure/") })
+	secure := router.Group("/secure", s.requireAdminSession())
+	secure.POST("/api/logout", s.logout)
+	secure.GET("/", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(adminPage))
 	})
-	router.GET("/api/users", s.requireAdminSession(), s.forwardManagement)
-	router.GET("/api/users/:name", s.requireAdminSession(), s.forwardManagement)
-	router.PUT("/api/users/:name/tags", s.requireAdminSession(), s.forwardManagement)
-	router.DELETE("/api/users/:name", s.requireAdminSession(), s.forwardManagement)
-	router.GET("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
-	router.POST("/api/users/:name/totp/reset", s.requireAdminSession(), s.resetTOTP)
-	router.DELETE("/api/users/:name/totp", s.requireAdminSession(), s.forwardManagement)
-	router.GET("/api/matches", s.requireAdminSession(), s.listMatchRules)
-	router.GET("/api/matches/:id", s.requireAdminSession(), s.getMatchRule)
-	router.POST("/api/matches", s.requireAdminSession(), s.createMatchRule)
-	router.PUT("/api/matches/:id", s.requireAdminSession(), s.updateMatchRule)
-	router.DELETE("/api/matches/:id", s.requireAdminSession(), s.deleteMatchRule)
-	router.GET("/api/sessions", s.requireAdminSession(), s.listSessions)
-	router.GET("/api/sessions/:uuid", s.requireAdminSession(), s.getSession)
-	router.PUT("/api/sessions/:uuid/tags", s.requireAdminSession(), s.updateSessionTags)
-	router.POST("/api/sessions/:uuid/release", s.requireAdminSession(), s.releaseSession)
-	router.GET("/api/quarantines", s.requireAdminSession(), s.listQuarantines)
-	router.GET("/api/quarantines/:id", s.requireAdminSession(), s.getQuarantine)
-	router.PUT("/api/quarantines/:id/tags", s.requireAdminSession(), s.updateQuarantineTags)
-	router.GET("/api/quarantine-webhooks", s.requireAdminSession(), s.listQuarantineWebhookConfigs)
-	router.POST("/api/quarantine-webhooks", s.requireAdminSession(), s.createQuarantineWebhookConfig)
-	router.PUT("/api/quarantine-webhooks/:id", s.requireAdminSession(), s.updateQuarantineWebhookConfig)
-	router.DELETE("/api/quarantine-webhooks/:id", s.requireAdminSession(), s.deleteQuarantineWebhookConfig)
-	router.POST("/api/users", s.requireAdminSession(), s.createUser)
-	router.POST("/api/users/:name/totp/verify", s.requireAdminSession(), protection.Middleware(), s.verifyTOTP)
+	secure.GET("/api/users", s.forwardManagement)
+	secure.GET("/api/users/:name", s.forwardManagement)
+	secure.PUT("/api/users/:name/tags", s.forwardManagement)
+	secure.DELETE("/api/users/:name", s.forwardManagement)
+	secure.GET("/api/users/:name/totp", s.forwardManagement)
+	secure.POST("/api/users/:name/totp/reset", s.resetTOTP)
+	secure.DELETE("/api/users/:name/totp", s.forwardManagement)
+	secure.GET("/api/matches", s.listMatchRules)
+	secure.GET("/api/matches/:id", s.getMatchRule)
+	secure.POST("/api/matches", s.createMatchRule)
+	secure.PUT("/api/matches/:id", s.updateMatchRule)
+	secure.DELETE("/api/matches/:id", s.deleteMatchRule)
+	secure.GET("/api/sessions", s.listSessions)
+	secure.GET("/api/sessions/:uuid", s.getSession)
+	secure.PUT("/api/sessions/:uuid/tags", s.updateSessionTags)
+	secure.POST("/api/sessions/:uuid/release", s.releaseSession)
+	secure.GET("/api/quarantines", s.listQuarantines)
+	secure.GET("/api/quarantines/:id", s.getQuarantine)
+	secure.PUT("/api/quarantines/:id/tags", s.updateQuarantineTags)
+	secure.GET("/api/quarantine-webhooks", s.listQuarantineWebhookConfigs)
+	secure.POST("/api/quarantine-webhooks", s.createQuarantineWebhookConfig)
+	secure.PUT("/api/quarantine-webhooks/:id", s.updateQuarantineWebhookConfig)
+	secure.DELETE("/api/quarantine-webhooks/:id", s.deleteQuarantineWebhookConfig)
+	secure.POST("/api/users", s.createUser)
+	secure.POST("/api/users/:name/totp/verify", protection.Middleware(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.
-	router.POST("/users", s.requireAdminSession(), s.forwardEnrollment)
-	router.POST("/users/:name/totp/verify", s.requireAdminSession(), protection.Middleware(), s.forwardEnrollment)
-	router.POST("/totp", s.requireAdminSession(), s.forwardEnrollment)
+	secure.POST("/users", s.forwardEnrollment)
+	secure.POST("/users/:name/totp/verify", protection.Middleware(), s.forwardEnrollment)
+	secure.POST("/totp", s.forwardEnrollment)
 	return router
 }
 
@@ -374,7 +376,7 @@ func (s *adminServer) requireAdminSession() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if !s.hasAdminSession(c.Request) {
-			if strings.HasPrefix(c.Request.URL.Path, "/api/") || c.Request.URL.Path == "/users" || strings.HasPrefix(c.Request.URL.Path, "/users/") || c.Request.URL.Path == "/totp" {
+			if strings.HasPrefix(c.Request.URL.Path, "/secure/api/") || c.Request.URL.Path == "/secure/users" || strings.HasPrefix(c.Request.URL.Path, "/secure/users/") || c.Request.URL.Path == "/secure/totp" {
 				writeError(c, http.StatusUnauthorized, "Admin login required.")
 			} else {
 				c.Redirect(http.StatusFound, "/login")
@@ -393,6 +395,10 @@ func requestIsSecure(request *http.Request) bool {
 func (s *adminServer) forwardEnrollment(c *gin.Context) {
 	request := c.Request.Clone(c.Request.Context())
 	request.RequestURI = ""
+	request.URL = new(url.URL)
+	*request.URL = *c.Request.URL
+	request.URL.Path = strings.TrimPrefix(request.URL.Path, "/secure")
+	request.URL.RawPath = strings.TrimPrefix(request.URL.RawPath, "/secure")
 	response := httptest.NewRecorder()
 	s.enrollment.ServeHTTP(response, request)
 	for name, values := range response.Header() {
@@ -403,15 +409,15 @@ func (s *adminServer) forwardEnrollment(c *gin.Context) {
 	c.Data(response.Code, response.Header().Get("Content-Type"), response.Body.Bytes())
 }
 
-// forwardManagement maps authenticated /api paths onto the admin-only user
-// router while preserving the method, query, body, and response headers.
+// forwardManagement maps authenticated /secure/api paths onto the admin-only
+// user router while preserving the method, query, body, and response headers.
 func (s *adminServer) forwardManagement(c *gin.Context) {
 	request := c.Request.Clone(c.Request.Context())
 	request.RequestURI = ""
 	request.URL = new(url.URL)
 	*request.URL = *c.Request.URL
-	request.URL.Path = strings.TrimPrefix(request.URL.Path, "/api")
-	request.URL.RawPath = strings.TrimPrefix(request.URL.RawPath, "/api")
+	request.URL.Path = strings.TrimPrefix(request.URL.Path, "/secure/api")
+	request.URL.RawPath = strings.TrimPrefix(request.URL.RawPath, "/secure/api")
 	response := httptest.NewRecorder()
 	s.enrollment.ServeHTTP(response, request)
 	for name, values := range response.Header() {
@@ -455,8 +461,8 @@ func (s *adminServer) resetTOTP(c *gin.Context) {
 	request.RequestURI = ""
 	request.URL = new(url.URL)
 	*request.URL = *c.Request.URL
-	request.URL.Path = strings.TrimPrefix(request.URL.Path, "/api")
-	request.URL.RawPath = strings.TrimPrefix(request.URL.RawPath, "/api")
+	request.URL.Path = strings.TrimPrefix(request.URL.Path, "/secure/api")
+	request.URL.RawPath = strings.TrimPrefix(request.URL.RawPath, "/secure/api")
 	response := httptest.NewRecorder()
 	s.enrollment.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -608,7 +614,7 @@ const loginPage = `<!doctype html>
             body: JSON.stringify({password: document.getElementById("password").value})
           });
           if (!response.ok) throw new Error("The password was not accepted.");
-          window.location.assign("/");
+          window.location.assign("/secure/");
         } catch (err) {
           error.textContent = err.message;
           error.classList.remove("d-none");
