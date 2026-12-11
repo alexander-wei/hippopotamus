@@ -41,6 +41,14 @@ useradd --create-home --user-group --shell /opt/go_build_hippopotamus_cmd_shell 
 home_dir="$(getent passwd "$SSH_USER" | cut -d: -f6)"
 [[ -n "$home_dir" && -d "$home_dir" ]] || fail 'could not determine the SSH account home directory'
 
+# Preserve the default relative DB path and let the SSH account write it even
+# though the admin process keeps the container's inherited UID.
+db_path="$home_dir/hippopotamus.db"
+[[ ! -L "$db_path" ]] || fail 'database path must not be a symlink'
+touch "$db_path"
+chown "$SSH_USER:$SSH_USER" "$db_path"
+chmod 0660 "$db_path"
+
 install -d -m 0700 -o "$SSH_USER" -g "$SSH_USER" "$home_dir/.ssh"
 install -m 0600 -o "$SSH_USER" -g "$SSH_USER" "$SSH_AUTHORIZED_KEYS_FILE" "$home_dir/.ssh/authorized_keys"
 ssh-keygen -lf "$home_dir/.ssh/authorized_keys" >/dev/null 2>&1 || fail 'authorized-keys secret contains no valid SSH public keys'
@@ -80,9 +88,6 @@ EOF
 chmod 0644 /etc/ssh/sshd_config.d/00-hippopotamus.conf
 /usr/sbin/sshd -t || fail 'OpenSSH configuration validation failed'
 
-admin_addr="${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}"
-runuser --login -u "$SSH_USER" -- /opt/go_build_hippopotamus_cmd_admin \
-    --admin-password "$ADMIN_PASSWORD" \
-    --listen "$admin_addr" &
+sg "$SSH_USER" -c "cd '$home_dir' && exec /opt/go_build_hippopotamus_cmd_admin --admin-password \"\$ADMIN_PASSWORD\" --listen \"\${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}\"" &
 
 exec "$@"
