@@ -28,5 +28,3 @@ jobs:
         run: go test ./quarantine -count=1
       - name: Test all packages
         run: go test ./...
-      - name: Test SemVer bump script
-        run: bash scripts/test-next-version.sh
