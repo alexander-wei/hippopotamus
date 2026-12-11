@@ -14,6 +14,7 @@ import (
 
 	gormsqlite "gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	_ "modernc.org/sqlite"
 )
 
@@ -52,7 +53,7 @@ func runNormalExecHelper(t *testing.T) {
 	db, err := gorm.Open(gormsqlite.New(gormsqlite.Config{
 		DriverName: "sqlite",
 		DSN:        os.Getenv("SQLITE_DB_PATH"),
-	}), &gorm.Config{})
+	}), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}
