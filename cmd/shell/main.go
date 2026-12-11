@@ -34,6 +34,7 @@ func main() {
 		//logger.Error("Could not open database with ", dbOptions.ToString())
 		panic("failed to connect database")
 	}()
+	logger.Debug("Hippopotamus version", "version", util.Version)
 
 	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}); err != nil {
 		logger.Error("Could not migrate database")

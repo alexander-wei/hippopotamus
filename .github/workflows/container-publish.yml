@@ -58,6 +58,8 @@ jobs:
         with:
           context: .
           file: cmd/shell/Dockerfile
+          build-args: |
+            HIPPO_VERSION=${{ steps.version.outputs.tag }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
