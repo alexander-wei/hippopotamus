@@ -1,12 +1,13 @@
 # Build inside the target platform so cgo/SQLite binaries match the image architecture.
 FROM --platform=$TARGETPLATFORM golang:1.27 AS builder
+ARG HIPPO_VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN mkdir -p /out && \
-    CGO_ENABLED=1 go build -o /out/go_build_hippopotamus_cmd_shell ./cmd/shell && \
-    CGO_ENABLED=1 go build -o /out/go_build_hippopotamus_cmd_admin ./cmd/admin
+    CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_shell ./cmd/shell && \
+    CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_admin ./cmd/admin
 
 FROM --platform=$TARGETPLATFORM ubuntu:24.04
 

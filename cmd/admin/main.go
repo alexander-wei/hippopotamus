@@ -13,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"image/png"
 	"io"
 	"log"
@@ -134,6 +135,7 @@ func run(args []string) error {
 	}
 
 	gin.SetMode(gin.ReleaseMode)
+	slog.Default().Debug("Hippopotamus version", "version", util.Version)
 	session := util.Session{Db: db, Logger: slog.Default()}
 	application := newAdminApplicationRouter(session)
 	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, password: options.adminPassword, sessionExportBufferSize: options.sessionExportBufferSize}
@@ -255,7 +257,7 @@ func (s *adminServer) router() *gin.Engine {
 	secure.GET("/", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
-		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(adminPage))
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderVersionedPage(adminPage, util.Version)))
 	})
 	secure.GET("/api/users", s.forwardManagement)
 	secure.GET("/api/users/:name", s.forwardManagement)
@@ -293,7 +295,11 @@ func (s *adminServer) router() *gin.Engine {
 func (s *adminServer) loginPage(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Content-Security-Policy", "default-src 'self'; style-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(loginPage))
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderVersionedPage(loginPage, util.Version)))
+}
+
+func renderVersionedPage(page, version string) string {
+	return strings.ReplaceAll(page, "{{VERSION}}", html.EscapeString(version))
 }
 
 func (s *adminServer) login(c *gin.Context) {
@@ -641,6 +647,7 @@ const loginPage = `<!doctype html>
       <input id="password" name="password" type="password" class="form-control mb-3" autocomplete="current-password" required>
       <button class="btn btn-primary" type="submit">Log in</button>
     </form>
+    <footer class="small text-secondary mt-3 text-end">{{VERSION}}</footer>
   </main>
 </body>
 </html>`

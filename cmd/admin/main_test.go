@@ -159,3 +159,10 @@ func assertApplicationModelsMigrated(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderVersionedPageEscapesVersionAndReplacesPlaceholders(t *testing.T) {
+	got := renderVersionedPage("<footer>{{VERSION}}</footer><span>{{VERSION}}</span>", `v1&<2`)
+	if want := `<footer>v1&amp;&lt;2</footer><span>v1&amp;&lt;2</span>`; got != want {
+		t.Fatalf("renderVersionedPage() = %q, want %q", got, want)
+	}
+}
