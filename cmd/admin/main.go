@@ -264,6 +264,7 @@ func (s *adminServer) router() *gin.Engine {
 	secure.PUT("/api/matches/:id", s.updateMatchRule)
 	secure.DELETE("/api/matches/:id", s.deleteMatchRule)
 	secure.GET("/api/sessions", s.listSessions)
+	secure.GET("/api/sessions/export", s.exportSessions)
 	secure.GET("/api/sessions/:uuid", s.getSession)
 	secure.PUT("/api/sessions/:uuid/tags", s.updateSessionTags)
 	secure.POST("/api/sessions/:uuid/release", s.releaseSession)
