@@ -9,6 +9,7 @@ services:
       SSH_PASSWORD_FILE: /run/secrets/ssh_password
       SSH_AUTHORIZED_KEYS_FILE: /run/secrets/ssh_authorized_keys
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      SQLITE_DB_PATH: /home/${SSH_USER}/hippopotamus.db
       HIPPO_ADMIN_ADDR: 0.0.0.0:8081
       HIPPO_QUARANTINE_PORT_START: "49152"
       HIPPO_QUARANTINE_PORT_END: "49251"
@@ -33,5 +34,3 @@ secrets:
 networks:
   hippopotamus:
     driver: bridge
-    driver_opts:
-      com.docker.network.bridge.enable_ip_masquerade: "true"

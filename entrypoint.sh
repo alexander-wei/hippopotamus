@@ -12,14 +12,6 @@ fail() {
 : "${ADMIN_PASSWORD:?ADMIN_PASSWORD must configure the admin service separately from SSH credentials}"
 [[ -n "${ADMIN_PASSWORD//[[:space:]]/}" ]] || fail 'ADMIN_PASSWORD must not be blank'
 
-quarantine_port_start="${HIPPO_QUARANTINE_PORT_START:-49152}"
-quarantine_port_end="${HIPPO_QUARANTINE_PORT_END:-49251}"
-[[ "$quarantine_port_start" =~ ^[0-9]+$ && "$quarantine_port_end" =~ ^[0-9]+$ ]] || fail 'quarantine port range must contain decimal port numbers'
-quarantine_port_start_number=$((10#$quarantine_port_start))
-quarantine_port_end_number=$((10#$quarantine_port_end))
-(( quarantine_port_start_number >= 1 && quarantine_port_end_number <= 65535 && quarantine_port_end_number >= quarantine_port_start_number )) || fail 'quarantine port range must be between 1 and 65535'
-(( quarantine_port_end_number - quarantine_port_start_number + 1 >= 100 )) || fail 'quarantine port range must contain at least 100 ports'
-
 if [[ ! "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,30}$ || "$SSH_USER" == root ]]; then
     fail 'SSH_USER must be a valid non-root Linux account name'
 fi
@@ -84,27 +76,16 @@ PermitRootLogin no
 PubkeyAuthentication yes
 PasswordAuthentication $sshd_password_auth
 KbdInteractiveAuthentication no
+SetEnv SQLITE_DB_PATH=$SQLITE_DB_PATH HIPPO_QUARANTINE_PORT_START=$HIPPO_QUARANTINE_PORT_START HIPPO_QUARANTINE_PORT_END=$HIPPO_QUARANTINE_PORT_END
 EOF
 chmod 0644 /etc/ssh/sshd_config.d/00-hippopotamus.conf
 /usr/sbin/sshd -t || fail 'OpenSSH configuration validation failed'
-
-# Pass SSH-only runtime settings through a wrapper because sshd does not forward
-# arbitrary daemon environment variables to the login shell.
-cat > /opt/hippopotamus-login-shell <<EOF
-#!/usr/bin/env bash
-export SQLITE_DB_PATH='$home_dir/hippopotamus.db'
-export HIPPO_QUARANTINE_PORT_START='$quarantine_port_start_number'
-export HIPPO_QUARANTINE_PORT_END='$quarantine_port_end_number'
-exec /opt/go_build_hippopotamus_cmd_shell "\$@"
-EOF
-chmod 0755 /opt/hippopotamus-login-shell
-usermod --shell /opt/hippopotamus-login-shell "$SSH_USER"
 
 admin_addr="${HIPPO_ADMIN_ADDR:-127.0.0.1:8081}"
 runuser --preserve-environment -u "$SSH_USER" -- /opt/go_build_hippopotamus_cmd_admin \
     --admin-password "$ADMIN_PASSWORD" \
     --listen "$admin_addr" \
-    --db "$home_dir/hippopotamus.db" &
+    --db "$SQLITE_DB_PATH" &
 
 cd "$home_dir"
 exec "$@"
