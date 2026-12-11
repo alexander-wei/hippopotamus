@@ -7,6 +7,10 @@ services:
       - PASSWORD_ACCESS=true #optional
       - USER_PASSWORD=password #optional
       - USER_NAME=hippo #optional
+    network_mode: host
     ports:
-      - 2222:2222
+      - 2222:22
+      - 8081:8081
+#    volumes:
+#      - ./build/hippopotamus.db:/home/hippo/hippopotamus.db
     restart: unless-stopped
