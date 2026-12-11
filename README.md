@@ -10,7 +10,7 @@ The admin command starts the application API and authenticated CMS in one proces
 go run ./cmd/admin --listen 127.0.0.1:8081 --db ./hippopotamus.db --admin-password 'choose-a-strong-password'
 ```
 
-`--admin-password` is required and must not be blank. The listener defaults to `127.0.0.1:8081`; `--listen` accepts a host and port. The database defaults to `./hippopotamus.db`, shared by the admin and shell commands. Set `SQLITE_DB_PATH` to choose another default database path; `--db` overrides it.
+`--admin-password` is required and must not be blank. The listener defaults to `127.0.0.1:8081`; `--listen` accepts a host and port. The database defaults to `./hippopotamus.db`, shared by the admin and shell commands. Set `SQLITE_DB_PATH` to choose another default database path; `--db` overrides it. The session CSV output buffer defaults to 32 MiB; use `--session-export-buffer-size` to set a different positive size in bytes.
 
 Open <http://127.0.0.1:8081> and enter the configured admin password. A successful login sets an HttpOnly, SameSite=Strict session cookie with a 12-hour lifetime. Choose **Log out** to revoke the server-side session; an expired session sends the browser back to login. Management APIs require this session and do not fall back to the public application routes.
 
