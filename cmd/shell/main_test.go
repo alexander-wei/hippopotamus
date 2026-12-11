@@ -1,0 +1,94 @@
+package main
+
+import (
+	"bytes"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	util "hippopotamus"
+	"hippopotamus/quarantine"
+
+	gormsqlite "gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+	_ "modernc.org/sqlite"
+)
+
+const normalExecHelperEnv = "HIPPO_TEST_NORMAL_EXEC_HELPER"
+
+func TestNormalSessionKeepsOnlyCommandOutput(t *testing.T) {
+	if os.Getenv(normalExecHelperEnv) == "1" {
+		runNormalExecHelper(t)
+		return
+	}
+
+	dbPath := filepath.Join(t.TempDir(), "hippopotamus.db")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestNormalSessionKeepsOnlyCommandOutput$")
+	cmd.Env = replaceEnv(os.Environ(),
+		normalExecHelperEnv+"=1",
+		"SQLITE_DB_PATH="+dbPath,
+		"HIPPO_QUARANTINE_PORT_START=not-a-port",
+		"HIPPO_QUARANTINE_PORT_END=not-a-port",
+	)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("helper process failed: %v\nstdout: %q\nstderr: %q", err, stdout.String(), stderr.String())
+	}
+	if got, want := stdout.String(), "child stdout"; got != want {
+		t.Errorf("stdout = %q, want only command output %q", got, want)
+	}
+	if got, want := stderr.String(), "child stderr"; got != want {
+		t.Errorf("stderr = %q, want only command output %q", got, want)
+	}
+}
+
+func runNormalExecHelper(t *testing.T) {
+	db, err := gorm.Open(gormsqlite.New(gormsqlite.Config{
+		DriverName: "sqlite",
+		DSN:        os.Getenv("SQLITE_DB_PATH"),
+	}), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	if err := db.AutoMigrate(
+		&quarantine.MatchModel{},
+		&quarantine.SessionModel{},
+		&quarantine.QuarantineModel{},
+	); err != nil {
+		t.Fatalf("migrate test database: %v", err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	command := util.Command{
+		Command0:    "/bin/sh",
+		CommandArgs: []string{"-c", "printf 'child stdout'; printf 'child stderr' >&2"},
+	}
+	replaceThisProcess(db, logger, command, quarantine.QuarantineRepository{Db: db})
+	t.Fatal("replaceThisProcess returned without replacing the helper process")
+}
+
+func replaceEnv(env []string, replacements ...string) []string {
+	result := make([]string, 0, len(env)+len(replacements))
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		replaced := false
+		for _, replacement := range replacements {
+			replacementName, _, _ := strings.Cut(replacement, "=")
+			if name == replacementName {
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			result = append(result, entry)
+		}
+	}
+	return append(result, replacements...)
+}
