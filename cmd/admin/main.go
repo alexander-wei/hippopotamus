@@ -88,7 +88,8 @@ func parseOptions(args []string) (adminOptions, error) {
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", envOrDefault("HIPPO_ADMIN_ADDR", "127.0.0.1:8081"), "application and admin service listen address")
 	dbPath := flags.String("db", util.DatabasePathFromEnv(), "SQLite database path")
-	adminPassword := flags.String("admin-password", "", "required password for the admin UI")
+	adminPassword := flags.String("admin-password", "", "admin UI password (prefer --admin-password-file)")
+	adminPasswordFile := flags.String("admin-password-file", "", "path to a file containing the admin UI password")
 	if err := flags.Parse(args); err != nil {
 		return adminOptions{}, fmt.Errorf("parse arguments: %w", err)
 	}
@@ -101,10 +102,31 @@ func parseOptions(args []string) (adminOptions, error) {
 	if strings.TrimSpace(*dbPath) == "" {
 		return adminOptions{}, errors.New("--db must be a non-empty SQLite database path")
 	}
-	if strings.TrimSpace(*adminPassword) == "" {
-		return adminOptions{}, errors.New("--admin-password is required and must not be blank")
+	password, err := readAdminPassword(*adminPassword, *adminPasswordFile)
+	if err != nil {
+		return adminOptions{}, err
 	}
-	return adminOptions{listenAddr: *listenAddr, dbPath: *dbPath, adminPassword: *adminPassword}, nil
+	return adminOptions{listenAddr: *listenAddr, dbPath: *dbPath, adminPassword: password}, nil
+}
+
+func readAdminPassword(password, passwordFile string) (string, error) {
+	if password != "" && passwordFile != "" {
+		return "", errors.New("use only one of --admin-password and --admin-password-file")
+	}
+	if passwordFile != "" {
+		contents, err := os.ReadFile(passwordFile)
+		if err != nil {
+			return "", fmt.Errorf("read --admin-password-file: %w", err)
+		}
+		if len(contents) > 4096 {
+			return "", errors.New("--admin-password-file must be at most 4096 bytes")
+		}
+		password = strings.TrimRight(string(contents), "\r\n")
+	}
+	if strings.TrimSpace(password) == "" {
+		return "", errors.New("--admin-password or --admin-password-file is required and must not be blank")
+	}
+	return password, nil
 }
 
 func run(args []string) error {
