@@ -76,16 +76,14 @@ PermitRootLogin no
 PubkeyAuthentication yes
 PasswordAuthentication $sshd_password_auth
 KbdInteractiveAuthentication no
-SetEnv SQLITE_DB_PATH=$SQLITE_DB_PATH HIPPO_QUARANTINE_PORT_START=$HIPPO_QUARANTINE_PORT_START HIPPO_QUARANTINE_PORT_END=$HIPPO_QUARANTINE_PORT_END
 EOF
 chmod 0644 /etc/ssh/sshd_config.d/00-hippopotamus.conf
 /usr/sbin/sshd -t || fail 'OpenSSH configuration validation failed'
 
-admin_addr="${HIPPO_ADMIN_ADDR:-127.0.0.1:8081}"
+admin_addr="${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}"
+cd "$home_dir"
 runuser --preserve-environment -u "$SSH_USER" -- /opt/go_build_hippopotamus_cmd_admin \
     --admin-password "$ADMIN_PASSWORD" \
-    --listen "$admin_addr" \
-    --db "$SQLITE_DB_PATH" &
+    --listen "$admin_addr" &
 
-cd "$home_dir"
 exec "$@"

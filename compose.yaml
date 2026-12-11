@@ -9,10 +9,7 @@ services:
       SSH_PASSWORD_FILE: /run/secrets/ssh_password
       SSH_AUTHORIZED_KEYS_FILE: /run/secrets/ssh_authorized_keys
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
-      SQLITE_DB_PATH: /home/${SSH_USER}/hippopotamus.db
-      HIPPO_ADMIN_ADDR: 0.0.0.0:8081
-      HIPPO_QUARANTINE_PORT_START: "49152"
-      HIPPO_QUARANTINE_PORT_END: "49251"
+      HIPPO_ADMIN_ADDR: ${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}
       SSH_SUDO: ${SSH_SUDO:-false}
     secrets:
       - ssh_password
@@ -22,7 +19,7 @@ services:
     ports:
       - "2222:22/tcp"
       - "127.0.0.1:8081:8081/tcp"
-      - "127.0.0.1:49152-49251:49152-49251/tcp"
+      - "127.0.0.1:49152-65535:49152-65535/tcp"
     restart: unless-stopped
 
 secrets:
