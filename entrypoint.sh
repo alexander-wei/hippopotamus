@@ -81,8 +81,7 @@ chmod 0644 /etc/ssh/sshd_config.d/00-hippopotamus.conf
 /usr/sbin/sshd -t || fail 'OpenSSH configuration validation failed'
 
 admin_addr="${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}"
-cd "$home_dir"
-runuser --preserve-environment -u "$SSH_USER" -- /opt/go_build_hippopotamus_cmd_admin \
+runuser --login -u "$SSH_USER" -- /opt/go_build_hippopotamus_cmd_admin \
     --admin-password "$ADMIN_PASSWORD" \
     --listen "$admin_addr" &
 
