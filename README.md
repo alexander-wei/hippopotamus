@@ -18,19 +18,13 @@ The admin password is supplied as a command-line argument and is never logged. K
 
 ## Docker SSH deployment
 
-The shell image expects the two compiled commands under `build/`:
-
-```sh
-mkdir -p build
-go build -o build/go_build_hippopotamus_cmd_shell ./cmd/shell
-go build -o build/go_build_hippopotamus_cmd_admin ./cmd/admin
-```
+The Docker image builds the shell and admin binaries inside a target-platform build stage, so no prebuilt `build/` artifacts or host Go toolchain are required. Build it with `docker compose build` or `docker compose up --build`.
 
 The single `compose.yaml` requires the deployment environment to provide `SSH_USER`, `SSH_PASSWORD_SOURCE` (path to the SSH password secret), `SSH_AUTHORIZED_KEYS_SOURCE` (path to the authorized public-key file), and a separate `ADMIN_PASSWORD` for the CMS. `SSH_PASSWORD_AUTH` defaults to `false`; set it to `true` only when password-based SSH login is intended. Keep secret values out of the Compose file and source control. The admin password is passed to the existing admin CLI flag, so restrict access to the container environment and process arguments.
 
 Compose uses an explicit bridge network with published-port forwarding rather than host networking. SSH is published on host port 2222, the authenticated admin UI is restricted to host loopback port 8081, and the quarantiner release flow gets the application’s default port range (49152–65535) mapped to the same container ports. The admin and shell commands use the shared default database path from the account’s home directory; the admin runs as the image’s inherited user (root in this image) and switches only to the SSH account’s group, so this does not provide admin process isolation. `SSH_SUDO` defaults to `false`; enabling it grants passwordless sudo access to all commands in the container and should be limited to trusted deployments.
 
-The container PR workflow compiles the shell/admin binaries and builds the Docker image without publishing it. A separate workflow publishes only pushes to `main` to GHCR at `ghcr.io/alexander-wei/hippopotamus`, using the repository-provided `GITHUB_TOKEN` with package-write permission. The image is tagged with the commit SHA and `latest`; its source repository is embedded as OCI metadata. PR builds never authenticate to GHCR or publish.
+The container PR workflow builds both `linux/amd64` and `linux/arm64` images without publishing them. A separate workflow publishes only pushes to `main` to GHCR at `ghcr.io/alexander-wei/hippopotamus`, using the repository-provided `GITHUB_TOKEN` with package-write permission. Each publish tags the image and source commit with `vMAJOR.MINOR.PATCH`, the commit SHA, and `latest`. The version defaults to a patch bump from the latest SemVer tag (starting at `v0.0.1`); add `[minor]` or `[major]` to any unreleased commit message to request that bump, with `[major]` taking precedence. PR builds never authenticate to GHCR or publish. The release job alone has `contents: write` to create the Git version tag.
 
 ## CMS workflows
 

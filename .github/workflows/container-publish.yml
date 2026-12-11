@@ -1,4 +1,4 @@
-name: Publish container (GHCR)
+name: Publish versioned multi-platform container (GHCR)
 
 on:
   push:
@@ -8,37 +8,78 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ghcr-publish-main
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-          cache: true
-      - name: Build container binaries
+          fetch-depth: 0
+      - name: Skip superseded main push
+        id: freshness
         run: |
-          mkdir -p build
-          go build -o build/go_build_hippopotamus_cmd_shell ./cmd/shell
-          go build -o build/go_build_hippopotamus_cmd_admin ./cmd/admin
+          git fetch --no-tags origin main
+          current_main="$(git rev-parse FETCH_HEAD)"
+          if [[ "$current_main" == "$GITHUB_SHA" ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::A newer main commit superseded this release event"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-qemu-action@v3
+        if: steps.freshness.outputs.publish == 'true'
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+        if: steps.freshness.outputs.publish == 'true'
+      - name: Calculate next SemVer tag
+        id: version
+        if: steps.freshness.outputs.publish == 'true'
+        run: |
+          version="$(scripts/next-version.sh "$GITHUB_SHA")"
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
+        if: steps.freshness.outputs.publish == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push image
+      - name: Build and push multi-platform image
+        if: steps.freshness.outputs.publish == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: cmd/shell/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.tag }}
+            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ghcr.io/${{ github.repository }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.tag }}
+      - name: Create and push Git version tag
+        if: steps.freshness.outputs.publish == 'true'
         env:
-          IMAGE: ghcr.io/${{ github.repository }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          docker build --pull --file cmd/shell/Dockerfile \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$IMAGE:$GITHUB_SHA" \
-            --tag "$IMAGE:latest" .
-          docker push "$IMAGE:$GITHUB_SHA"
-          docker push "$IMAGE:latest"
+          if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null; then
+            tag_sha="$(git rev-list -n 1 "$RELEASE_TAG")"
+            test "$tag_sha" = "$GITHUB_SHA" || {
+              echo "::error::Tag $RELEASE_TAG already points to $tag_sha, not $GITHUB_SHA"
+              exit 1
+            }
+          else
+            git tag "$RELEASE_TAG" "$GITHUB_SHA"
+            git push origin "$RELEASE_TAG"
+          fi
