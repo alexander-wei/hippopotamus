@@ -14,8 +14,9 @@ import (
 type SessionModel struct {
 	gorm.Model
 	common.Tags
-	Uuid         string `uri:"uuid" binding:"required,uuid"`
-	util.Command `embedding:"json"`
+	Uuid            string `uri:"uuid" binding:"required,uuid"`
+	RejectionReason string
+	util.Command    `embedding:"json"`
 }
 
 func NewSessionUoW(session *util.Session, command util.Command) *SessionModel {
