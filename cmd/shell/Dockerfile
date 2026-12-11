@@ -14,8 +14,9 @@ COPY ./build/go_build_hippopotamus_cmd_admin /opt/
 COPY ./entrypoint.sh /opt/
 
 # Create the SSH account and install runtime credentials only when the container starts.
-EXPOSE 22
-EXPOSE 8081
+EXPOSE 22/tcp
+EXPOSE 8081/tcp
+EXPOSE 49152-49251/tcp
 
 ENTRYPOINT ["/opt/entrypoint.sh"]
 WORKDIR "/opt"

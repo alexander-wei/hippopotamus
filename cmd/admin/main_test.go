@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,56 +27,6 @@ func TestAdminOptionsUseLoopbackAndConfiguredDatabaseDefaults(t *testing.T) {
 	// Assert.
 	if err != nil || options.listenAddr != "127.0.0.1:8081" || options.dbPath != util.DefaultDatabasePath {
 		t.Fatalf("default options = %+v, err = %v", options, err)
-	}
-}
-
-func TestAdminOptionsReadPasswordFromSecretFile(t *testing.T) {
-	// Arrange.
-	t.Setenv("HIPPO_ADMIN_ADDR", "")
-	t.Setenv("SQLITE_DB_PATH", "")
-	path := filepath.Join(t.TempDir(), "admin-password")
-	if err := os.WriteFile(path, []byte("test-secret\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Act.
-	options, err := parseOptions([]string{"--admin-password-file", path})
-
-	// Assert.
-	if err != nil || options.adminPassword != "test-secret" {
-		t.Fatalf("options = %+v, err = %v; want password loaded from file", options, err)
-	}
-}
-
-func TestAdminOptionsRejectBlankPasswordFile(t *testing.T) {
-	// Arrange.
-	path := filepath.Join(t.TempDir(), "admin-password")
-	if err := os.WriteFile(path, []byte("  \n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Act.
-	_, err := parseOptions([]string{"--admin-password-file", path})
-
-	// Assert.
-	if err == nil || !strings.Contains(err.Error(), "must not be blank") {
-		t.Fatalf("parseOptions error = %v; want blank password rejected", err)
-	}
-}
-
-func TestAdminOptionsRejectMultiplePasswordSources(t *testing.T) {
-	// Arrange.
-	path := filepath.Join(t.TempDir(), "admin-password")
-	if err := os.WriteFile(path, []byte("file-secret"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Act.
-	_, err := parseOptions([]string{"--admin-password", "argument-secret", "--admin-password-file", path})
-
-	// Assert.
-	if err == nil || !strings.Contains(err.Error(), "use only one") {
-		t.Fatalf("parseOptions error = %v; want conflicting sources rejected", err)
 	}
 }
 

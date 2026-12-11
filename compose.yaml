@@ -4,22 +4,34 @@ services:
       context: .
       dockerfile: ./cmd/shell/Dockerfile
     environment:
-      SSH_USER: ${SSH_USER:?Set SSH_USER in .env}
+      SSH_USER: ${SSH_USER:?Set SSH_USER}
+      SSH_PASSWORD_AUTH: ${SSH_PASSWORD_AUTH:-false}
+      SSH_PASSWORD_FILE: /run/secrets/ssh_password
       SSH_AUTHORIZED_KEYS_FILE: /run/secrets/ssh_authorized_keys
-      ADMIN_PASSWORD_FILE: /run/secrets/admin_password
-      SSH_PASSWORD_AUTH: "false"
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      HIPPO_ADMIN_ADDR: 0.0.0.0:8081
+      HIPPO_QUARANTINE_PORT_START: "49152"
+      HIPPO_QUARANTINE_PORT_END: "49251"
       SSH_SUDO: ${SSH_SUDO:-false}
     secrets:
+      - ssh_password
       - ssh_authorized_keys
-      - admin_password
-    network_mode: host
+    networks:
+      - hippopotamus
     ports:
-      - 2222:22
-      - 8081:8081
+      - "2222:22/tcp"
+      - "127.0.0.1:8081:8081/tcp"
+      - "127.0.0.1:49152-49251:49152-49251/tcp"
     restart: unless-stopped
 
 secrets:
+  ssh_password:
+    file: ${SSH_PASSWORD_SOURCE:?Set SSH_PASSWORD_SOURCE}
   ssh_authorized_keys:
-    file: ${SSH_AUTHORIZED_KEYS_SOURCE:?Set SSH_AUTHORIZED_KEYS_SOURCE in .env}
-  admin_password:
-    file: ${ADMIN_PASSWORD_SOURCE:?Set ADMIN_PASSWORD_SOURCE in .env}
+    file: ${SSH_AUTHORIZED_KEYS_SOURCE:?Set SSH_AUTHORIZED_KEYS_SOURCE}
+
+networks:
+  hippopotamus:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "true"
