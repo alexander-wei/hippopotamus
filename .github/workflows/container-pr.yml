@@ -1,0 +1,33 @@
+name: Container build (PR)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - ssh-server
+      - 'issue-*'
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+permissions:
+  contents: read
+
+jobs:
+  build-image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build container binaries
+        run: |
+          mkdir -p build
+          go build -o build/go_build_hippopotamus_cmd_shell ./cmd/shell
+          go build -o build/go_build_hippopotamus_cmd_admin ./cmd/admin
+      - name: Build container image (no push)
+        run: docker build --pull --tag "hippopotamus:pr-${{ github.event.pull_request.number }}" --file cmd/shell/Dockerfile .

@@ -30,6 +30,8 @@ The single `compose.yaml` requires the deployment environment to provide `SSH_US
 
 Compose uses an explicit bridge network with published-port forwarding rather than host networking. SSH is published on host port 2222, the authenticated admin UI is restricted to host loopback port 8081, and the quarantiner release flow gets the application’s default port range (49152–65535) mapped to the same container ports. The admin and shell commands use the shared default database path from the account’s home directory; the admin runs as the image’s inherited user (root in this image) and switches only to the SSH account’s group, so this does not provide admin process isolation. `SSH_SUDO` defaults to `false`; enabling it grants passwordless sudo access to all commands in the container and should be limited to trusted deployments.
 
+The container PR workflow compiles the shell/admin binaries and builds the Docker image without publishing it. A separate workflow publishes only pushes to `main` to GHCR at `ghcr.io/alexander-wei/hippopotamus`, using the repository-provided `GITHUB_TOKEN` with package-write permission. The image is tagged with the commit SHA and `latest`; its source repository is embedded as OCI metadata. PR builds never authenticate to GHCR or publish.
+
 ## CMS workflows
 
 The dashboard navigation provides the following workflows:
