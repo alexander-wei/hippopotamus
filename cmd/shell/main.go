@@ -49,7 +49,6 @@ func main() {
 		scanner := bufio.NewScanner(os.Stdin)
 		scanner.Scan()
 		v := strings.Fields(scanner.Text())
-		logger.Debug(fmt.Sprintf("$ %s", strings.Join(v, " ")))
 		command = util.Command{Command0: v[0], CommandArgs: v[1:]}
 	} else if len(os.Args) == 3 && os.Args[1] == "-c" {
 		command = util.Command{Command0: "bash", CommandArgs: []string{"-c", os.Args[2]}}
@@ -68,26 +67,25 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 	//
 	// ...
 
-	listenPorts, err := quarantine.ListenPortRangeFromEnv()
-	if err != nil {
-		logger.Error("Invalid quarantiner listen-port range", "error", err)
-		return
-	}
-	poller := quarantine.NewPollerWithPortRange(quarantine.Controller{Session: session}, session, listenPorts)
-	//
-	//
-	//
-	if err := poller.Main(sessionModel); err != nil {
-		logger.Error("Quarantiner stopped", "error", err)
-		return
-	}
-	//
-	logger.Info(fmt.Sprintf("%#v", session))
-
-	// if it is not good then exit
+	// Normal sessions do not need a listener. Skipping the quarantiner keeps
+	// Hippopotamus' own status output out of the command's stdout/stderr while
+	// leaving the command's streams untouched when it is exec'd below.
 	if len(quarantineRepository.LookupSession(sessionModel.Uuid)) > 0 {
-		logger.Info("Session is still quarantined. Exiting now.")
-		return
+		listenPorts, err := quarantine.ListenPortRangeFromEnv()
+		if err != nil {
+			logger.Error("Invalid quarantiner listen-port range", "error", err)
+			return
+		}
+		poller := quarantine.NewPollerWithPortRange(quarantine.Controller{Session: session}, session, listenPorts)
+		if err := poller.Main(sessionModel); err != nil {
+			logger.Error("Quarantiner stopped", "error", err)
+			return
+		}
+
+		if len(quarantineRepository.LookupSession(sessionModel.Uuid)) > 0 {
+			logger.Info("Session is still quarantined. Exiting now.")
+			return
+		}
 	}
 
 	// replace this process
