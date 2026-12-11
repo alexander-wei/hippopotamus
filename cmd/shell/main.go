@@ -87,6 +87,14 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 			logger.Info("Session is still quarantined. Exiting now.")
 			return
 		}
+		if err := db.Where("uuid = ?", sessionModel.Uuid).First(sessionModel).Error; err != nil {
+			logger.Error("Could not reload session after quarantine", "error", err)
+			return
+		}
+		if sessionModel.RejectionReason != "" {
+			logger.Warn("Session rejected", "reason", sessionModel.RejectionReason)
+			return
+		}
 	}
 
 	// replace this process

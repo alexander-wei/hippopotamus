@@ -83,13 +83,18 @@ const releaseSessionPage = `<!doctype html>
       const releaseStep = document.getElementById("release-step");
       const form = document.getElementById("release-form");
       const codeInput = document.getElementById("code");
+      const rejectForm = document.getElementById("reject-form");
+      const rejectReason = document.getElementById("reject-reason");
+      const rejectCode = document.getElementById("reject-code");
       const message = document.getElementById("message");
       const authButton = authForm.querySelector("button");
       const button = form.querySelector("button");
+      const rejectButton = rejectForm.querySelector("button");
       const releasePath = window.location.pathname;
       const secureReleasePath = "/secure" + releasePath;
       const detailsEndpoint = secureReleasePath + "/details";
       const allowEndpoint = secureReleasePath.slice(0, -"/release".length) + "/allow";
+      const rejectEndpoint = secureReleasePath.slice(0, -"/release".length) + "/reject";
 
       function showError(error) {
         message.textContent = error;
@@ -154,12 +159,46 @@ const releaseSessionPage = `<!doctype html>
           message.textContent = "The session has been released from quarantine.";
           message.className = "alert alert-success";
           form.classList.add("d-none");
+          rejectForm.classList.add("d-none");
         } catch (error) {
           showError(error.message || "The request failed. Please try again.");
           codeInput.value = "";
           codeInput.focus();
         } finally {
           button.disabled = false;
+        }
+      });
+
+      rejectForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        message.className = "alert d-none";
+        message.textContent = "";
+        rejectButton.disabled = true;
+
+        try {
+          const response = await fetch(rejectEndpoint, {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "X-TOTP-Passcode": rejectCode.value.trim()},
+            body: JSON.stringify({reason: rejectReason.value.trim()}),
+            cache: "no-store",
+            credentials: "same-origin"
+          });
+          if (response.status === 401) {
+            throw new Error("The authenticator code was not accepted. Check your device time and enter the current code.");
+          }
+          if (!response.ok) {
+            throw new Error("The session could not be rejected. It may no longer be quarantined.");
+          }
+          message.textContent = "The session has been rejected. The reason will be printed in the shell terminal.";
+          message.className = "alert alert-success";
+          form.classList.add("d-none");
+          rejectForm.classList.add("d-none");
+        } catch (error) {
+          showError(error.message || "The request failed. Please try again.");
+          rejectCode.value = "";
+          rejectCode.focus();
+        } finally {
+          rejectButton.disabled = false;
         }
       });
     });
@@ -191,6 +230,14 @@ const releaseSessionPage = `<!doctype html>
         <input id="code" name="code" class="form-control mb-3" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-describedby="code-help">
         <div id="code-help" class="form-text mb-3">Enter a current authenticator code again to confirm the release.</div>
         <button class="btn btn-primary" type="submit">Release session</button>
+      </form>
+      <form id="reject-form" class="card card-body mt-3">
+        <h2 class="h5">Reject session</h2>
+        <label for="reject-reason" class="form-label">Reason for rejection</label>
+        <textarea id="reject-reason" name="reason" class="form-control mb-3" rows="3" maxlength="2000" required></textarea>
+        <label for="reject-code" class="form-label">Authenticator code to reject</label>
+        <input id="reject-code" name="reject-code" class="form-control mb-3" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <button class="btn btn-outline-danger" type="submit">Reject session</button>
       </form>
     </section>
   </div></div></main>
