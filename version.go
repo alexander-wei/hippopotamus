@@ -1,4 +1,4 @@
-package hippopotamus
+package util
 
 // Version is set by release builds with -ldflags and remains "dev" for local
 // builds that do not provide release metadata.
