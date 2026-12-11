@@ -50,18 +50,20 @@ const (
 )
 
 type adminOptions struct {
-	listenAddr    string
-	dbPath        string
-	adminPassword string
+	listenAddr              string
+	dbPath                  string
+	adminPassword           string
+	sessionExportBufferSize int
 }
 
 type adminServer struct {
-	application *gin.Engine
-	enrollment  *gin.Engine
-	db          *gorm.DB
-	password    string
-	sessionsMu  sync.Mutex
-	sessions    map[string]time.Time
+	application             *gin.Engine
+	enrollment              *gin.Engine
+	db                      *gorm.DB
+	password                string
+	sessionExportBufferSize int
+	sessionsMu              sync.Mutex
+	sessions                map[string]time.Time
 }
 
 type setupResponse struct {
@@ -89,6 +91,7 @@ func parseOptions(args []string) (adminOptions, error) {
 	listenAddr := flags.String("listen", envOrDefault("HIPPO_ADMIN_ADDR", "127.0.0.1:8081"), "application and admin service listen address")
 	dbPath := flags.String("db", util.DatabasePathFromEnv(), "SQLite database path")
 	adminPassword := flags.String("admin-password", "", "required password for the admin UI")
+	sessionExportBufferSize := flags.Int("session-export-buffer-size", defaultSessionCSVBufferSize, "session CSV output buffer size in bytes")
 	if err := flags.Parse(args); err != nil {
 		return adminOptions{}, fmt.Errorf("parse arguments: %w", err)
 	}
@@ -104,7 +107,10 @@ func parseOptions(args []string) (adminOptions, error) {
 	if strings.TrimSpace(*adminPassword) == "" {
 		return adminOptions{}, errors.New("--admin-password is required and must not be blank")
 	}
-	return adminOptions{listenAddr: *listenAddr, dbPath: *dbPath, adminPassword: *adminPassword}, nil
+	if *sessionExportBufferSize <= 0 {
+		return adminOptions{}, errors.New("--session-export-buffer-size must be greater than zero")
+	}
+	return adminOptions{listenAddr: *listenAddr, dbPath: *dbPath, adminPassword: *adminPassword, sessionExportBufferSize: *sessionExportBufferSize}, nil
 }
 
 func run(args []string) error {
@@ -130,7 +136,7 @@ func run(args []string) error {
 	gin.SetMode(gin.ReleaseMode)
 	session := util.Session{Db: db, Logger: slog.Default()}
 	application := newAdminApplicationRouter(session)
-	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, password: options.adminPassword}
+	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, password: options.adminPassword, sessionExportBufferSize: options.sessionExportBufferSize}
 	router := server.router()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

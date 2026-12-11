@@ -17,17 +17,21 @@ import (
 )
 
 const (
-	sessionCSVBufferSize = 32 * 1024 * 1024
-	sessionExportBatch   = 100
+	defaultSessionCSVBufferSize = 32 * 1024 * 1024
+	sessionExportBatch          = 100
 )
 
-var sessionCSVHeader = []string{
-	"id", "uuid", "command", "command_args", "tags", "created_at", "updated_at",
-}
+var sessionCSVModelFields = []string{"ID", "Uuid", "Command0", "CommandArgs", "Tags", "CreatedAt", "UpdatedAt"}
 
 func (s *adminServer) exportSessions(c *gin.Context) {
 	key, value, ok := tagFilters(c)
 	if !ok {
+		return
+	}
+	header, err := sessionCSVHeaders(s.db)
+	if err != nil {
+		slog.Error("Could not read session model fields for CSV export", "error", err)
+		writeError(c, http.StatusInternalServerError, "Could not export sessions.")
 		return
 	}
 	query := s.db.Order("id ASC")
@@ -42,15 +46,19 @@ func (s *adminServer) exportSessions(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", `attachment; filename="sessions.csv"`)
-	buffer := bufio.NewWriterSize(c.Writer, sessionCSVBufferSize)
+	bufferSize := s.sessionExportBufferSize
+	if bufferSize <= 0 {
+		bufferSize = defaultSessionCSVBufferSize
+	}
+	buffer := bufio.NewWriterSize(c.Writer, bufferSize)
 	writer := csv.NewWriter(buffer)
-	if err := writer.Write(sessionCSVHeader); err != nil {
+	if err := writer.Write(header); err != nil {
 		writeSessionExportError(c, err)
 		return
 	}
 
 	var sessions []quarantine.SessionModel
-	err := query.WithContext(c.Request.Context()).FindInBatches(&sessions, sessionExportBatch, func(_ *gorm.DB, _ int) error {
+	err = query.WithContext(c.Request.Context()).FindInBatches(&sessions, sessionExportBatch, func(_ *gorm.DB, _ int) error {
 		for _, session := range sessions {
 			if !matchesTags(session.Tags, key, value) {
 				continue
@@ -75,6 +83,22 @@ func (s *adminServer) exportSessions(c *gin.Context) {
 	if err != nil {
 		writeSessionExportError(c, err)
 	}
+}
+
+func sessionCSVHeaders(db *gorm.DB) ([]string, error) {
+	statement := &gorm.Statement{DB: db}
+	if err := statement.Parse(&quarantine.SessionModel{}); err != nil {
+		return nil, err
+	}
+	header := make([]string, 0, len(sessionCSVModelFields))
+	for _, name := range sessionCSVModelFields {
+		field := statement.Schema.LookUpField(name)
+		if field == nil {
+			return nil, fmt.Errorf("session model has no field %q", name)
+		}
+		header = append(header, field.DBName)
+	}
+	return header, nil
 }
 
 func sessionCSVRecord(session quarantine.SessionModel) ([]string, error) {
