@@ -4,13 +4,22 @@ services:
       context: .
       dockerfile: ./cmd/shell/Dockerfile
     environment:
-      - PASSWORD_ACCESS=true #optional
-      - USER_PASSWORD=password #optional
-      - USER_NAME=hippo #optional
+      SSH_USER: ${SSH_USER:?Set SSH_USER in .env}
+      SSH_AUTHORIZED_KEYS_FILE: /run/secrets/ssh_authorized_keys
+      ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      SSH_PASSWORD_AUTH: "false"
+      SSH_SUDO: ${SSH_SUDO:-false}
+    secrets:
+      - ssh_authorized_keys
+      - admin_password
     network_mode: host
     ports:
       - 2222:22
       - 8081:8081
-#    volumes:
-#      - ./build/hippopotamus.db:/home/hippo/hippopotamus.db
     restart: unless-stopped
+
+secrets:
+  ssh_authorized_keys:
+    file: ${SSH_AUTHORIZED_KEYS_SOURCE:?Set SSH_AUTHORIZED_KEYS_SOURCE in .env}
+  admin_password:
+    file: ${ADMIN_PASSWORD_SOURCE:?Set ADMIN_PASSWORD_SOURCE in .env}
