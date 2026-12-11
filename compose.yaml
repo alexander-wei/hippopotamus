@@ -1,0 +1,33 @@
+services:
+  ssh-server:
+    build:
+      context: .
+      dockerfile: ./cmd/shell/Dockerfile
+    environment:
+      SSH_USER: ${SSH_USER:?Set SSH_USER}
+      SSH_PASSWORD_AUTH: ${SSH_PASSWORD_AUTH:-false}
+      SSH_PASSWORD_FILE: /run/secrets/ssh_password
+      SSH_AUTHORIZED_KEYS_FILE: /run/secrets/ssh_authorized_keys
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      HIPPO_ADMIN_ADDR: ${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}
+      SSH_SUDO: ${SSH_SUDO:-false}
+    secrets:
+      - ssh_password
+      - ssh_authorized_keys
+    networks:
+      - hippopotamus
+    ports:
+      - "2222:22/tcp"
+      - "127.0.0.1:8081:8081/tcp"
+      - "127.0.0.1:49152-49162:49152-49162/tcp"
+    restart: unless-stopped
+
+secrets:
+  ssh_password:
+    file: ${SSH_PASSWORD_SOURCE:?Set SSH_PASSWORD_SOURCE}
+  ssh_authorized_keys:
+    file: ${SSH_AUTHORIZED_KEYS_SOURCE:?Set SSH_AUTHORIZED_KEYS_SOURCE}
+
+networks:
+  hippopotamus:
+    driver: bridge

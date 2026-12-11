@@ -10,11 +10,21 @@ The admin command starts the application API and authenticated CMS in one proces
 go run ./cmd/admin --listen 127.0.0.1:8081 --db ./hippopotamus.db --admin-password 'choose-a-strong-password'
 ```
 
-The `--admin-password` option is required and must not be blank. The listener defaults to `127.0.0.1:8081`; `--listen` accepts a host and port. The database defaults to `./hippopotamus.db`, shared by the admin and shell commands. Set `SQLITE_DB_PATH` to choose another default database path; `--db` overrides it.
+`--admin-password` is required and must not be blank. The listener defaults to `127.0.0.1:8081`; `--listen` accepts a host and port. The database defaults to `./hippopotamus.db`, shared by the admin and shell commands. Set `SQLITE_DB_PATH` to choose another default database path; `--db` overrides it.
 
 Open <http://127.0.0.1:8081> and enter the configured admin password. A successful login sets an HttpOnly, SameSite=Strict session cookie with a 12-hour lifetime. Choose **Log out** to revoke the server-side session; an expired session sends the browser back to login. Management APIs require this session and do not fall back to the public application routes.
 
-The password is supplied as a command-line argument and is never logged. Keep it out of shared shell history and restrict access to process arguments on the host. The service binds to loopback by default. If exposing it through a reverse proxy, use HTTPS so the session cookie is marked Secure, and configure the proxy to set `X-Forwarded-Proto: https`.
+The admin password is supplied as a command-line argument and is never logged. Keep it out of shared shell history and restrict access to process arguments on the host. The service binds to loopback by default. If exposing it through a reverse proxy, use HTTPS so the session cookie is marked Secure, and configure the proxy to set `X-Forwarded-Proto: https`.
+
+## Docker SSH deployment
+
+The Docker image builds the shell and admin binaries inside a target-platform build stage, so no prebuilt `build/` artifacts or host Go toolchain are required. Build it with `docker compose build` or `docker compose up --build`.
+
+The single `compose.yaml` requires the deployment environment to provide `SSH_USER`, `SSH_PASSWORD_SOURCE` (path to the SSH password secret), `SSH_AUTHORIZED_KEYS_SOURCE` (path to the authorized public-key file), and a separate `ADMIN_PASSWORD` for the CMS. `SSH_PASSWORD_AUTH` defaults to `false`; set it to `true` only when password-based SSH login is intended. Keep secret values out of the Compose file and source control. The admin password is passed to the existing admin CLI flag, so restrict access to the container environment and process arguments.
+
+Compose uses an explicit bridge network with published-port forwarding rather than host networking. SSH is published on host port 2222, the authenticated admin UI is restricted to host loopback port 8081, and the quarantiner release flow gets the application’s default port range (49152–65535) mapped to the same container ports. The admin and shell commands use the shared default database path from the account’s home directory; the admin runs as the image’s inherited user (root in this image) and switches only to the SSH account’s group, so this does not provide admin process isolation. `SSH_SUDO` defaults to `false`; enabling it grants passwordless sudo access to all commands in the container and should be limited to trusted deployments.
+
+The container PR workflow builds both `linux/amd64` and `linux/arm64` images without publishing them. A separate workflow publishes only pushes to `main` to GHCR at `ghcr.io/alexander-wei/hippopotamus`, using the repository-provided `GITHUB_TOKEN` with package-write permission. Each publish tags the image and source commit with `vMAJOR.MINOR.PATCH`, the commit SHA, and `latest`. The version defaults to a patch bump from the latest SemVer tag (starting at `v0.0.1`); add `[minor]` or `[major]` to any unreleased commit message to request that bump, with `[major]` taking precedence. PR builds never authenticate to GHCR or publish. The release job alone has `contents: write` to create the Git version tag.
 
 ## CMS workflows
 
