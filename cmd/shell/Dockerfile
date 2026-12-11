@@ -10,6 +10,16 @@ RUN mkdir -p /out && \
 
 FROM --platform=$TARGETPLATFORM ubuntu:24.04
 
+# UV
+COPY --from=docker.io/astral/uv:latest /uv /uvx /bin/
+
+ENV UV_PYTHON_INSTALL_DIR=/usr/local/lib/python \
+    UV_PYTHON_BIN_DIR=/usr/local/bin
+
+RUN uv python install 3.15 --default && \
+    chmod -R a+rX /usr/local/lib/python
+
+
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     openssh-server \
