@@ -9,11 +9,15 @@ The request body follows [the JSON Schema](quarantine-webhook.schema.json):
   "event": "session.quarantined",
   "occurred_at": "2026-12-09T15:04:05Z",
   "session_id": "550e8400-e29b-41d4-a716-446655440000",
-  "msg": "Session 550e8400-e29b-41d4-a716-446655440000 was quarantined."
+  "msg": "Session 550e8400-e29b-41d4-a716-446655440000 was quarantined.",
+  "server_details": "",
+  "server_address": "",
+  "ip_address": "",
+  "user_ip_address": ""
 }
 ```
 
-`occurred_at` is the UTC event time in RFC 3339 format. `session_id` is the session UUID. The event name and field names are stable; the object contains no additional fields. Each webhook destination has its own `message_template`, which is rendered into the `msg` string before JSON encoding.
+`occurred_at` is the UTC event time in RFC 3339 format. `session_id` is the session UUID. The event name and field names are stable. The server and IP properties are empty strings when their values are unavailable. Each webhook destination has its own `message_template`, which is rendered into the `msg` string before JSON encoding.
 
 ## Message template
 

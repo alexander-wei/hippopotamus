@@ -5,7 +5,7 @@
   "description": "A session.quarantined event delivered to the configured endpoint.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["event", "occurred_at", "session_id", "msg"],
+  "required": ["event", "occurred_at", "session_id", "msg", "server_details", "server_address", "ip_address", "user_ip_address"],
   "properties": {
     "event": {
       "const": "session.quarantined"
@@ -23,6 +23,22 @@
     "msg": {
       "type": "string",
       "description": "The configured quarantine message template rendered for this session."
+    },
+    "server_details": {
+      "type": "string",
+      "description": "Server details, or an empty string when unavailable."
+    },
+    "server_address": {
+      "type": "string",
+      "description": "Server address, or an empty string when unavailable."
+    },
+    "ip_address": {
+      "type": "string",
+      "description": "IP address, or an empty string when unavailable."
+    },
+    "user_ip_address": {
+      "type": "string",
+      "description": "User IP address, or an empty string when unavailable."
     }
   }
 }
