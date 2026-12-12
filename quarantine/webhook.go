@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"text/template"
 	"time"
 
 	util "hippopotamus"
@@ -16,6 +18,7 @@ type quarantineWebhookEvent struct {
 	Event      string    `json:"event"`
 	OccurredAt time.Time `json:"occurred_at"`
 	SessionID  string    `json:"session_id"`
+	Msg        string    `json:"msg"`
 }
 
 func sendQuarantineWebhook(session util.Session, record *SessionModel) {
@@ -33,18 +36,24 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 		return
 	}
 
-	body, err := json.Marshal(quarantineWebhookEvent{
+	event := quarantineWebhookEvent{
 		Event:      "session.quarantined",
 		OccurredAt: time.Now().UTC(),
 		SessionID:  record.Uuid,
-	})
-	if err != nil {
-		logger.Error("Could not encode quarantine webhook event", "error", err)
-		return
 	}
-
 	client := &http.Client{Timeout: quarantineWebhookRequestTimeout}
 	for _, config := range configs {
+		message, err := renderQuarantineWebhookMessage(config.MessageTemplate, record)
+		if err != nil {
+			logger.Error("Could not render quarantine webhook message", "webhook_id", config.ID, "error", err)
+			continue
+		}
+		event.Msg = message
+		body, err := json.Marshal(event)
+		if err != nil {
+			logger.Error("Could not encode quarantine webhook event", "webhook_id", config.ID, "error", err)
+			continue
+		}
 		request, err := http.NewRequest(http.MethodPost, config.EndpointURL, bytes.NewReader(body))
 		if err != nil {
 			logger.Error("Could not create quarantine webhook request", "webhook_id", config.ID, "error", err)
@@ -65,4 +74,24 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 			logger.Error("Quarantine webhook returned an unsuccessful status", "webhook_id", config.ID, "status", response.StatusCode)
 		}
 	}
+}
+
+func renderQuarantineWebhookMessage(messageTemplate string, record *SessionModel) (string, error) {
+	tmpl, err := template.New("quarantine message").Option("missingkey=zero").Parse(messageTemplate)
+	if err != nil {
+		return "", err
+	}
+	values := map[string]string{
+		"ReleaseURL":    "/sessions/" + url.PathEscape(record.Uuid) + "/release",
+		"Session":       record.Uuid,
+		"ServerDetails": "",
+		"ServerAddress": "",
+		"IPAddress":     "",
+		"UserIPAddress": "",
+	}
+	var message bytes.Buffer
+	if err := tmpl.Execute(&message, values); err != nil {
+		return "", err
+	}
+	return message.String(), nil
 }

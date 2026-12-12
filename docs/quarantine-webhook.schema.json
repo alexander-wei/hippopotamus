@@ -5,7 +5,7 @@
   "description": "A session.quarantined event delivered to the configured endpoint.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["event", "occurred_at", "session_id"],
+  "required": ["event", "occurred_at", "session_id", "msg"],
   "properties": {
     "event": {
       "const": "session.quarantined"
@@ -19,6 +19,10 @@
       "type": "string",
       "format": "uuid",
       "description": "The quarantined session's UUID."
+    },
+    "msg": {
+      "type": "string",
+      "description": "The configured quarantine message template rendered for this session."
     }
   }
 }
