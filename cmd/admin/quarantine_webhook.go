@@ -24,10 +24,14 @@ type quarantineWebhookPreviewRequest struct {
 }
 
 type quarantineWebhookPreviewEvent struct {
-	Event      string    `json:"event"`
-	OccurredAt time.Time `json:"occurred_at"`
-	SessionID  string    `json:"session_id"`
-	Msg        string    `json:"msg"`
+	Event         string    `json:"event"`
+	OccurredAt    time.Time `json:"occurred_at"`
+	SessionID     string    `json:"session_id"`
+	Msg           string    `json:"msg"`
+	ServerDetails string    `json:"server_details"`
+	ServerAddress string    `json:"server_address"`
+	IPAddress     string    `json:"ip_address"`
+	UserIPAddress string    `json:"user_ip_address"`
 }
 
 func (s *adminServer) previewQuarantineWebhook(c *gin.Context) {
