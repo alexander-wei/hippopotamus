@@ -280,6 +280,7 @@ func (s *adminServer) router() *gin.Engine {
 	secure.GET("/api/quarantines/:id", s.getQuarantine)
 	secure.PUT("/api/quarantines/:id/tags", s.updateQuarantineTags)
 	secure.GET("/api/quarantine-webhooks", s.listQuarantineWebhookConfigs)
+	secure.POST("/api/quarantine-webhooks/preview", s.previewQuarantineWebhook)
 	secure.POST("/api/quarantine-webhooks", s.createQuarantineWebhookConfig)
 	secure.PUT("/api/quarantine-webhooks/:id", s.updateQuarantineWebhookConfig)
 	secure.DELETE("/api/quarantine-webhooks/:id", s.deleteQuarantineWebhookConfig)

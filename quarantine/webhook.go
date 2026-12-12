@@ -47,7 +47,7 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 	}
 	client := &http.Client{Timeout: quarantineWebhookRequestTimeout}
 	for _, config := range configs {
-		message, err := renderQuarantineWebhookMessage(config.MessageTemplate, record)
+		message, err := RenderQuarantineWebhookMessage(config.MessageTemplate, record.Uuid)
 		if err != nil {
 			logger.Error("Could not render quarantine webhook message", "webhook_id", config.ID, "error", err)
 			continue
@@ -80,18 +80,23 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 	}
 }
 
-func renderQuarantineWebhookMessage(messageTemplate string, record *SessionModel) (string, error) {
+// RenderQuarantineWebhookMessage renders a configured template with the values
+// available to quarantine webhook delivery.
+func RenderQuarantineWebhookMessage(messageTemplate, sessionUUID string) (string, error) {
 	tmpl, err := template.New("quarantine message").Option("missingkey=zero").Parse(messageTemplate)
 	if err != nil {
 		return "", err
 	}
 	values := map[string]string{
-		"ReleaseURL":    "/sessions/" + url.PathEscape(record.Uuid) + "/release",
-		"Session":       record.Uuid,
+		"ReleaseURL":    "",
+		"Session":       sessionUUID,
 		"ServerDetails": "",
 		"ServerAddress": "",
 		"IPAddress":     "",
 		"UserIPAddress": "",
+	}
+	if sessionUUID != "" {
+		values["ReleaseURL"] = "/sessions/" + url.PathEscape(sessionUUID) + "/release"
 	}
 	var message bytes.Buffer
 	if err := tmpl.Execute(&message, values); err != nil {

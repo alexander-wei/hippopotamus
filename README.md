@@ -34,7 +34,7 @@ The dashboard navigation provides the following workflows:
 - **Match rules:** create, inspect, edit, and delete regular-expression match rules. The server validates patterns before saving. Use **Edit tags** to manage the rule's shared key/value tags.
 - **Sessions:** browse paginated session records, inspect command details, filter by UUID or tags, edit tags, and explicitly confirm a quarantine-release action. Sessions are operational records; the CMS does not create them.
 - **Quarantines:** browse paginated quarantine records and their session/match details, filter by session UUID or tags, edit tags, and release the associated session after confirmation.
-- **Webhook:** add, edit, and delete quarantine notification destinations, including each endpoint URL and its configurable request headers. Remove every destination to disable webhook notifications.
+- **Webhook:** add, edit, and delete quarantine notification destinations, including endpoint URLs, configurable request headers, and editable message templates with a rendered JSON preview. Remove every destination to disable webhook notifications.
 
 Tag editors accept key/value pairs, reject blank or duplicate keys, and allow clearing all tags. API and validation errors appear in the dashboard. Deleting users or rules, resetting/revoking TOTP, and releasing a session require an explicit confirmation.
 

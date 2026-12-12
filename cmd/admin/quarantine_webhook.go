@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"hippopotamus/quarantine"
 
@@ -15,6 +17,58 @@ type quarantineWebhookConfigRequest struct {
 	EndpointURL     string            `json:"endpoint_url"`
 	Headers         map[string]string `json:"headers"`
 	MessageTemplate *string           `json:"message_template"`
+}
+
+type quarantineWebhookPreviewRequest struct {
+	MessageTemplate string `json:"message_template"`
+}
+
+type quarantineWebhookPreviewEvent struct {
+	Event      string    `json:"event"`
+	OccurredAt time.Time `json:"occurred_at"`
+	SessionID  string    `json:"session_id"`
+	Msg        string    `json:"msg"`
+}
+
+func (s *adminServer) previewQuarantineWebhook(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBody)
+	var request quarantineWebhookPreviewRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		writeError(c, http.StatusBadRequest, "Provide a valid webhook message template.")
+		return
+	}
+	if len(request.MessageTemplate) > 8192 {
+		writeError(c, http.StatusBadRequest, "Message template must be at most 8192 bytes.")
+		return
+	}
+	var latest quarantine.QuarantineModel
+	if err := s.db.Preload("Session").Order("id DESC").First(&latest).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		writeError(c, http.StatusInternalServerError, "Could not load a quarantine session for the webhook preview.")
+		return
+	}
+	sessionUUID := latest.Session.Uuid
+	message, err := quarantine.RenderQuarantineWebhookMessage(request.MessageTemplate, sessionUUID)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "Message template must use valid Go template syntax.")
+		return
+	}
+	event := quarantineWebhookPreviewEvent{
+		Event: "session.quarantined", OccurredAt: time.Now().UTC(),
+		SessionID: sessionUUID, Msg: message,
+	}
+	body, err := json.MarshalIndent(event, "", "  ")
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "Could not render the webhook preview.")
+		return
+	}
+	unavailable := []string{"ServerDetails", "ServerAddress", "IPAddress", "UserIPAddress"}
+	source := "No quarantined session is available; SessionID and session-based values are unavailable."
+	if sessionUUID != "" {
+		source = "Uses the most recent quarantined session (" + sessionUUID + ") for session-based values."
+	} else {
+		unavailable = append(unavailable, "ReleaseURL", "Session")
+	}
+	c.JSON(http.StatusOK, gin.H{"body": json.RawMessage(body), "source": source, "unavailable_values": unavailable})
 }
 
 func (s *adminServer) listQuarantineWebhookConfigs(c *gin.Context) {
