@@ -104,3 +104,7 @@ func RenderQuarantineWebhookMessage(messageTemplate, sessionUUID string) (string
 	}
 	return message.String(), nil
 }
+
+func renderQuarantineWebhookMessage(messageTemplate string, record *SessionModel) (string, error) {
+	return RenderQuarantineWebhookMessage(messageTemplate, record.Uuid)
+}
