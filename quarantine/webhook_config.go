@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"text/template"
 
 	"gorm.io/gorm"
 )
@@ -64,8 +63,8 @@ func (config QuarantineWebhookConfig) Validate() error {
 	if len(config.MessageTemplate) > maxWebhookTemplateSize {
 		return fmt.Errorf("message_template must be at most %d bytes", maxWebhookTemplateSize)
 	}
-	if _, err := template.New("quarantine message").Option("missingkey=zero").Parse(config.MessageTemplate); err != nil {
-		return errors.New("message_template must use valid Go template syntax")
+	if _, err := renderQuarantineWebhookMessage(config.MessageTemplate, &SessionModel{Uuid: "550e8400-e29b-41d4-a716-446655440000"}); err != nil {
+		return errors.New("message_template must render with webhook values")
 	}
 
 	seen := make(map[string]struct{}, len(config.Headers))
