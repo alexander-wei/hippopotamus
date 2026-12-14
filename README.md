@@ -42,6 +42,8 @@ The authenticated `/secure/api/quarantine-webhooks` collection manages zero or m
 
 When a session is quarantined, each configured endpoint receives the `session.quarantined` event. See [the webhook payload, example, and JSON Schema](docs/quarantine-webhook.md).
 
+Webhook TLS certificate verification is disabled by default so endpoints with certificates signed by an unknown authority can receive notifications. Set `HIPPO_WEBHOOK_SKIP_TLS_VERIFY=false` to require normal certificate and hostname verification. Disabling verification makes webhook connections vulnerable to interception; only use it with trusted endpoints and networks.
+
 The admin service initializes and migrates the SQLite database on startup without deleting existing user or TOTP enrollment data. A separately started shell/API server is not required to use the CMS. Application routes that remain public are separate from the admin-only management routes.
 
 ## Quarantiner listener

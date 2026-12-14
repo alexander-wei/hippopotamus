@@ -2,10 +2,14 @@ package quarantine
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"sync"
 	"text/template"
 	"time"
@@ -13,7 +17,10 @@ import (
 	util "hippopotamus"
 )
 
-const quarantineWebhookRequestTimeout = 5 * time.Second
+const (
+	quarantineWebhookRequestTimeout = 5 * time.Second
+	quarantineWebhookSkipTLSVerify  = "HIPPO_WEBHOOK_SKIP_TLS_VERIFY"
+)
 
 var pendingQuarantineWebhookDeliveries sync.WaitGroup
 
@@ -62,7 +69,11 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 		OccurredAt: time.Now().UTC(),
 		SessionID:  record.Uuid,
 	}
-	client := &http.Client{Timeout: quarantineWebhookRequestTimeout}
+	client, err := quarantineWebhookHTTPClient()
+	if err != nil {
+		logger.Error("Could not configure quarantine webhook TLS", "error", err)
+		return
+	}
 	for _, config := range configs {
 		message, err := RenderQuarantineWebhookMessage(config.MessageTemplate, record.Uuid)
 		if err != nil {
@@ -95,6 +106,23 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 			logger.Error("Quarantine webhook returned an unsuccessful status", "webhook_id", config.ID, "status", response.StatusCode)
 		}
 	}
+}
+
+func quarantineWebhookHTTPClient() (*http.Client, error) {
+	skipTLSVerify := true
+	if value := os.Getenv(quarantineWebhookSkipTLSVerify); value != "" {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return nil, fmt.Errorf("%s must be a boolean: %w", quarantineWebhookSkipTLSVerify, err)
+		}
+		skipTLSVerify = parsed
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{ // #nosec G402 -- webhook TLS verification is intentionally configurable.
+		InsecureSkipVerify: skipTLSVerify,
+	}
+	return &http.Client{Timeout: quarantineWebhookRequestTimeout, Transport: transport}, nil
 }
 
 // RenderQuarantineWebhookMessage renders a configured template with the values

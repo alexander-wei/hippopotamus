@@ -10,6 +10,7 @@ services:
       SSH_AUTHORIZED_KEYS_FILE: /run/secrets/ssh_authorized_keys
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
       HIPPO_ADMIN_ADDR: ${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}
+      HIPPO_WEBHOOK_SKIP_TLS_VERIFY: ${HIPPO_WEBHOOK_SKIP_TLS_VERIFY:-true}
       SSH_SUDO: ${SSH_SUDO:-false}
     secrets:
       - ssh_password
