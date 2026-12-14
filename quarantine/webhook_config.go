@@ -14,23 +14,26 @@ const (
 	maxWebhookHeaderCount     = 100
 	maxWebhookHeaderNameSize  = 256
 	maxWebhookHeaderValueSize = 8192
+	maxWebhookTemplateSize    = 8192
 )
 
 // QuarantineWebhookConfig is a configured destination for quarantine
 // notifications. Header values are returned only from the authenticated admin
 // API and are never included in validation errors.
 type QuarantineWebhookConfig struct {
-	ID          uint              `json:"id"`
-	EndpointURL string            `json:"endpoint_url"`
-	Headers     map[string]string `json:"headers"`
+	ID              uint              `json:"id"`
+	EndpointURL     string            `json:"endpoint_url"`
+	Headers         map[string]string `json:"headers"`
+	MessageTemplate string            `json:"message_template"`
 }
 
 // QuarantineWebhookConfigModel stores the webhook configuration in the same
 // SQLite database used by the admin and shell commands.
 type QuarantineWebhookConfigModel struct {
-	ID          uint              `gorm:"primaryKey"`
-	EndpointURL string            `gorm:"not null"`
-	Headers     map[string]string `gorm:"serializer:json;not null;type:text"`
+	ID              uint              `gorm:"primaryKey"`
+	EndpointURL     string            `gorm:"not null"`
+	Headers         map[string]string `gorm:"serializer:json;not null;type:text"`
+	MessageTemplate string            `gorm:"not null;default:''"`
 }
 
 // Validate rejects destinations and headers that cannot safely form an HTTP request.
@@ -56,6 +59,12 @@ func (config QuarantineWebhookConfig) Validate() error {
 	}
 	if len(config.Headers) > maxWebhookHeaderCount {
 		return fmt.Errorf("headers must contain no more than %d entries", maxWebhookHeaderCount)
+	}
+	if len(config.MessageTemplate) > maxWebhookTemplateSize {
+		return fmt.Errorf("message_template must be at most %d bytes", maxWebhookTemplateSize)
+	}
+	if _, err := renderQuarantineWebhookMessage(config.MessageTemplate, &SessionModel{Uuid: "550e8400-e29b-41d4-a716-446655440000"}); err != nil {
+		return errors.New("message_template must render with webhook values")
 	}
 
 	seen := make(map[string]struct{}, len(config.Headers))
@@ -116,11 +125,12 @@ func SaveQuarantineWebhookConfig(db *gorm.DB, config QuarantineWebhookConfig) er
 		return err
 	}
 	model := QuarantineWebhookConfigModel{
-		ID:          config.ID,
-		EndpointURL: config.EndpointURL,
-		Headers:     copyWebhookHeaders(config.Headers),
+		ID:              config.ID,
+		EndpointURL:     config.EndpointURL,
+		Headers:         copyWebhookHeaders(config.Headers),
+		MessageTemplate: config.MessageTemplate,
 	}
-	result := db.Model(&model).Where("id = ?", config.ID).Select("EndpointURL", "Headers").Updates(&model)
+	result := db.Model(&model).Where("id = ?", config.ID).Select("EndpointURL", "Headers", "MessageTemplate").Updates(&model)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -136,8 +146,9 @@ func CreateQuarantineWebhookConfig(db *gorm.DB, config QuarantineWebhookConfig) 
 		return QuarantineWebhookConfig{}, err
 	}
 	model := QuarantineWebhookConfigModel{
-		EndpointURL: config.EndpointURL,
-		Headers:     copyWebhookHeaders(config.Headers),
+		EndpointURL:     config.EndpointURL,
+		Headers:         copyWebhookHeaders(config.Headers),
+		MessageTemplate: config.MessageTemplate,
 	}
 	if err := db.Create(&model).Error; err != nil {
 		return QuarantineWebhookConfig{}, err
@@ -158,7 +169,12 @@ func DeleteQuarantineWebhookConfig(db *gorm.DB, id uint) error {
 }
 
 func configFromModel(model QuarantineWebhookConfigModel) QuarantineWebhookConfig {
-	return QuarantineWebhookConfig{ID: model.ID, EndpointURL: model.EndpointURL, Headers: copyWebhookHeaders(model.Headers)}
+	return QuarantineWebhookConfig{
+		ID:              model.ID,
+		EndpointURL:     model.EndpointURL,
+		Headers:         copyWebhookHeaders(model.Headers),
+		MessageTemplate: model.MessageTemplate,
+	}
 }
 
 func copyWebhookHeaders(headers map[string]string) map[string]string {

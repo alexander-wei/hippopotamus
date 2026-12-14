@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"hippopotamus/quarantine"
 
@@ -12,8 +14,65 @@ import (
 )
 
 type quarantineWebhookConfigRequest struct {
-	EndpointURL string            `json:"endpoint_url"`
-	Headers     map[string]string `json:"headers"`
+	EndpointURL     string            `json:"endpoint_url"`
+	Headers         map[string]string `json:"headers"`
+	MessageTemplate *string           `json:"message_template"`
+}
+
+type quarantineWebhookPreviewRequest struct {
+	MessageTemplate string `json:"message_template"`
+}
+
+type quarantineWebhookPreviewEvent struct {
+	Event         string    `json:"event"`
+	OccurredAt    time.Time `json:"occurred_at"`
+	SessionID     string    `json:"session_id"`
+	Msg           string    `json:"msg"`
+	ServerDetails string    `json:"server_details"`
+	ServerAddress string    `json:"server_address"`
+	IPAddress     string    `json:"ip_address"`
+	UserIPAddress string    `json:"user_ip_address"`
+}
+
+func (s *adminServer) previewQuarantineWebhook(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBody)
+	var request quarantineWebhookPreviewRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		writeError(c, http.StatusBadRequest, "Provide a valid webhook message template.")
+		return
+	}
+	if len(request.MessageTemplate) > 8192 {
+		writeError(c, http.StatusBadRequest, "Message template must be at most 8192 bytes.")
+		return
+	}
+	var latest quarantine.QuarantineModel
+	if err := s.db.Preload("Session").Order("id DESC").First(&latest).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		writeError(c, http.StatusInternalServerError, "Could not load a quarantine session for the webhook preview.")
+		return
+	}
+	sessionUUID := latest.Session.Uuid
+	message, err := quarantine.RenderQuarantineWebhookMessage(request.MessageTemplate, sessionUUID)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "Message template must use valid Go template syntax.")
+		return
+	}
+	event := quarantineWebhookPreviewEvent{
+		Event: "session.quarantined", OccurredAt: time.Now().UTC(),
+		SessionID: sessionUUID, Msg: message,
+	}
+	body, err := json.MarshalIndent(event, "", "  ")
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "Could not render the webhook preview.")
+		return
+	}
+	unavailable := []string{"ServerDetails", "ServerAddress", "IPAddress", "UserIPAddress"}
+	source := "No quarantined session is available; SessionID and session-based values are unavailable."
+	if sessionUUID != "" {
+		source = "Uses the most recent quarantined session (" + sessionUUID + ") for session-based values."
+	} else {
+		unavailable = append(unavailable, "ReleaseURL", "Session")
+	}
+	c.JSON(http.StatusOK, gin.H{"body": json.RawMessage(body), "source": source, "unavailable_values": unavailable})
 }
 
 func (s *adminServer) listQuarantineWebhookConfigs(c *gin.Context) {
@@ -26,7 +85,7 @@ func (s *adminServer) listQuarantineWebhookConfigs(c *gin.Context) {
 }
 
 func (s *adminServer) createQuarantineWebhookConfig(c *gin.Context) {
-	config, ok := decodeQuarantineWebhookConfig(c)
+	config, _, ok := decodeQuarantineWebhookConfig(c)
 	if !ok {
 		return
 	}
@@ -47,11 +106,30 @@ func (s *adminServer) updateQuarantineWebhookConfig(c *gin.Context) {
 	if !ok {
 		return
 	}
-	config, ok := decodeQuarantineWebhookConfig(c)
+	config, templateProvided, ok := decodeQuarantineWebhookConfig(c)
 	if !ok {
 		return
 	}
 	config.ID = id
+	if !templateProvided {
+		configs, err := quarantine.LoadQuarantineWebhookConfigs(s.db)
+		if err != nil {
+			writeError(c, http.StatusInternalServerError, "Could not load quarantine webhook configurations.")
+			return
+		}
+		found := false
+		for _, saved := range configs {
+			if saved.ID == id {
+				config.MessageTemplate = saved.MessageTemplate
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeError(c, http.StatusNotFound, "Quarantine webhook configuration not found.")
+			return
+		}
+	}
 	if err := config.Validate(); err != nil {
 		writeError(c, http.StatusBadRequest, err.Error())
 		return
@@ -92,19 +170,23 @@ func quarantineWebhookID(c *gin.Context) (uint, bool) {
 	return uint(id), true
 }
 
-func decodeQuarantineWebhookConfig(c *gin.Context) (quarantine.QuarantineWebhookConfig, bool) {
+func decodeQuarantineWebhookConfig(c *gin.Context) (quarantine.QuarantineWebhookConfig, bool, bool) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBody)
 	var request quarantineWebhookConfigRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		writeError(c, http.StatusBadRequest, "Provide valid quarantine webhook configuration JSON.")
-		return quarantine.QuarantineWebhookConfig{}, false
+		return quarantine.QuarantineWebhookConfig{}, false, false
 	}
 	headers := request.Headers
 	if headers == nil {
 		headers = map[string]string{}
 	}
-	return quarantine.QuarantineWebhookConfig{
+	config := quarantine.QuarantineWebhookConfig{
 		EndpointURL: request.EndpointURL,
 		Headers:     headers,
-	}, true
+	}
+	if request.MessageTemplate != nil {
+		config.MessageTemplate = *request.MessageTemplate
+	}
+	return config, request.MessageTemplate != nil, true
 }

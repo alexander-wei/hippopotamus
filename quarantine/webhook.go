@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"text/template"
 	"time"
 
 	util "hippopotamus"
@@ -13,9 +15,14 @@ import (
 const quarantineWebhookRequestTimeout = 5 * time.Second
 
 type quarantineWebhookEvent struct {
-	Event      string    `json:"event"`
-	OccurredAt time.Time `json:"occurred_at"`
-	SessionID  string    `json:"session_id"`
+	Event         string    `json:"event"`
+	OccurredAt    time.Time `json:"occurred_at"`
+	SessionID     string    `json:"session_id"`
+	Msg           string    `json:"msg"`
+	ServerDetails string    `json:"server_details"`
+	ServerAddress string    `json:"server_address"`
+	IPAddress     string    `json:"ip_address"`
+	UserIPAddress string    `json:"user_ip_address"`
 }
 
 func sendQuarantineWebhook(session util.Session, record *SessionModel) {
@@ -33,18 +40,24 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 		return
 	}
 
-	body, err := json.Marshal(quarantineWebhookEvent{
+	event := quarantineWebhookEvent{
 		Event:      "session.quarantined",
 		OccurredAt: time.Now().UTC(),
 		SessionID:  record.Uuid,
-	})
-	if err != nil {
-		logger.Error("Could not encode quarantine webhook event", "error", err)
-		return
 	}
-
 	client := &http.Client{Timeout: quarantineWebhookRequestTimeout}
 	for _, config := range configs {
+		message, err := RenderQuarantineWebhookMessage(config.MessageTemplate, record.Uuid)
+		if err != nil {
+			logger.Error("Could not render quarantine webhook message", "webhook_id", config.ID, "error", err)
+			continue
+		}
+		event.Msg = message
+		body, err := json.Marshal(event)
+		if err != nil {
+			logger.Error("Could not encode quarantine webhook event", "webhook_id", config.ID, "error", err)
+			continue
+		}
 		request, err := http.NewRequest(http.MethodPost, config.EndpointURL, bytes.NewReader(body))
 		if err != nil {
 			logger.Error("Could not create quarantine webhook request", "webhook_id", config.ID, "error", err)
@@ -65,4 +78,33 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 			logger.Error("Quarantine webhook returned an unsuccessful status", "webhook_id", config.ID, "status", response.StatusCode)
 		}
 	}
+}
+
+// RenderQuarantineWebhookMessage renders a configured template with the values
+// available to quarantine webhook delivery.
+func RenderQuarantineWebhookMessage(messageTemplate, sessionUUID string) (string, error) {
+	tmpl, err := template.New("quarantine message").Option("missingkey=zero").Parse(messageTemplate)
+	if err != nil {
+		return "", err
+	}
+	values := map[string]string{
+		"ReleaseURL":    "",
+		"Session":       sessionUUID,
+		"ServerDetails": "",
+		"ServerAddress": "",
+		"IPAddress":     "",
+		"UserIPAddress": "",
+	}
+	if sessionUUID != "" {
+		values["ReleaseURL"] = "/sessions/" + url.PathEscape(sessionUUID) + "/release"
+	}
+	var message bytes.Buffer
+	if err := tmpl.Execute(&message, values); err != nil {
+		return "", err
+	}
+	return message.String(), nil
+}
+
+func renderQuarantineWebhookMessage(messageTemplate string, record *SessionModel) (string, error) {
+	return RenderQuarantineWebhookMessage(messageTemplate, record.Uuid)
 }
