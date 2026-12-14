@@ -2,6 +2,8 @@
 
 When a command is quarantined, Hippopotamus sends an HTTP `POST` to each configured webhook endpoint's full URL. No requests are made when the webhook list is empty. Configured headers are included, and `Content-Type` is set to `application/json`. Delivery runs separately from quarantine and has a five-second request timeout; failed deliveries are logged without logging configured header values.
 
+TLS certificate verification is disabled by default, allowing certificates signed by an unknown authority. Set `HIPPO_WEBHOOK_SKIP_TLS_VERIFY=false` to enable normal certificate-chain and hostname verification. Disabling verification allows an attacker on the connection path to impersonate the webhook server, so use strict verification when the endpoint certificate is trusted.
+
 The request body follows [the JSON Schema](quarantine-webhook.schema.json):
 
 ```json
