@@ -33,24 +33,29 @@ if [[ "$ssh_password_auth" == true ]]; then
     [[ -r "$SSH_PASSWORD_FILE" && -s "$SSH_PASSWORD_FILE" ]] || fail 'SSH password secret is missing, unreadable, or empty'
 fi
 
-if getent passwd "$SSH_USER" >/dev/null; then
-    fail 'SSH_USER already exists in the image'
+if ! getent passwd "$SSH_USER" >/dev/null; then
+    useradd --create-home --user-group --shell /opt/go_build_hippopotamus_cmd_shell "$SSH_USER"
 fi
 
-useradd --create-home --user-group --shell /opt/go_build_hippopotamus_cmd_shell "$SSH_USER"
+ssh_uid="$(id -u "$SSH_USER")"
+ssh_gid="$(id -g "$SSH_USER")"
+[[ "$ssh_uid" =~ ^[0-9]+$ && "$ssh_uid" -ne 0 ]] || fail 'SSH_USER must resolve to a non-root account'
 home_dir="$(getent passwd "$SSH_USER" | cut -d: -f6)"
-[[ -n "$home_dir" && -d "$home_dir" ]] || fail 'could not determine the SSH account home directory'
+[[ "$home_dir" == /* ]] || fail 'could not determine the SSH account home directory'
+if [[ ! -d "$home_dir" ]]; then
+    install -d -m 0750 -o "$ssh_uid" -g "$ssh_gid" "$home_dir"
+fi
 
 # Preserve the default relative DB path and let the SSH account write it even
 # though the admin process keeps the container's inherited UID.
 db_path="$home_dir/hippopotamus.db"
 [[ ! -L "$db_path" ]] || fail 'database path must not be a symlink'
 touch "$db_path"
-chown "$SSH_USER:$SSH_USER" "$db_path"
+chown "$ssh_uid:$ssh_gid" "$db_path"
 chmod 0660 "$db_path"
 
-install -d -m 0700 -o "$SSH_USER" -g "$SSH_USER" "$home_dir/.ssh"
-install -m 0600 -o "$SSH_USER" -g "$SSH_USER" "$SSH_AUTHORIZED_KEYS_FILE" "$home_dir/.ssh/authorized_keys"
+install -d -m 0700 -o "$ssh_uid" -g "$ssh_gid" "$home_dir/.ssh"
+install -m 0600 -o "$ssh_uid" -g "$ssh_gid" "$SSH_AUTHORIZED_KEYS_FILE" "$home_dir/.ssh/authorized_keys"
 ssh-keygen -lf "$home_dir/.ssh/authorized_keys" >/dev/null 2>&1 || fail 'authorized-keys secret contains no valid SSH public keys'
 
 if [[ "$ssh_password_auth" == true ]]; then
