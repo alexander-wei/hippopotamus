@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sync"
 	"text/template"
 	"time"
 
@@ -13,6 +14,22 @@ import (
 )
 
 const quarantineWebhookRequestTimeout = 5 * time.Second
+
+var pendingQuarantineWebhookDeliveries sync.WaitGroup
+
+func startQuarantineWebhookDelivery(session util.Session, record *SessionModel) {
+	pendingQuarantineWebhookDeliveries.Add(1)
+	go func() {
+		defer pendingQuarantineWebhookDeliveries.Done()
+		sendQuarantineWebhook(session, record)
+	}()
+}
+
+// WaitForQuarantineWebhookDeliveries lets short-lived shell sessions keep
+// pending deliveries alive until their bounded HTTP attempts have completed.
+func WaitForQuarantineWebhookDeliveries() {
+	pendingQuarantineWebhookDeliveries.Wait()
+}
 
 type quarantineWebhookEvent struct {
 	Event         string    `json:"event"`
