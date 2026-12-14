@@ -41,7 +41,7 @@ func NewSessionUoW(session *util.Session, command util.Command) *SessionModel {
 			SessionID: record.ID,
 		}
 		if err := session.Db.Create(quarantined).Error; err == nil {
-			go sendQuarantineWebhook(*session, record)
+			startQuarantineWebhookDelivery(*session, record)
 		} else if session.Logger != nil {
 			session.Logger.Error("Could not persist quarantine", "error", err)
 		} else {

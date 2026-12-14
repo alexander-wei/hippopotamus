@@ -62,6 +62,8 @@ func main() {
 }
 
 func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, quarantineRepository quarantine.QuarantineRepository) {
+	defer quarantine.WaitForQuarantineWebhookDeliveries()
+
 	session := util.Session{Db: db, Logger: logger}
 
 	sessionModel := quarantine.NewSessionUoW(&session, command)
@@ -98,6 +100,7 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 	}
 
 	// replace this process
+	quarantine.WaitForQuarantineWebhookDeliveries()
 	if err := syscall.Exec(func() string {
 		if path, err := exec.LookPath(command.Command0); err == nil {
 			return path
