@@ -19,10 +19,24 @@ var Session SessionModel
 var AnotherSession SessionModel
 
 func openTestDB(dsn string) (*gorm.DB, error) {
-	return gorm.Open(gormsqlite.New(gormsqlite.Config{
+	db, err := gorm.Open(gormsqlite.New(gormsqlite.Config{
 		DriverName: "sqlite",
 		DSN:        dsn,
 	}), &gorm.Config{})
+	if err != nil {
+		return nil, err
+	}
+	if dsn == ":memory:" {
+		sqlDB, err := db.DB()
+		if err != nil {
+			return nil, err
+		}
+		// SQLite's in-memory database is connection-local; use one pooled
+		// connection so migrations and seeded fixtures stay visible to tests.
+		sqlDB.SetMaxOpenConns(1)
+		sqlDB.SetMaxIdleConns(1)
+	}
+	return db, nil
 }
 
 func TestMain(m *testing.M) {
