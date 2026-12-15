@@ -24,15 +24,23 @@ type Printable interface {
 //}
 
 func FriendlyURL(addr string) string {
+	return FriendlyURLWithScheme(addr, "http")
+}
+
+// FriendlyURLWithScheme builds a clickable URL using the requested scheme.
+func FriendlyURLWithScheme(addr, scheme string) string {
+	if scheme == "" {
+		scheme = "http"
+	}
 	// http.Server defaults to ":http" (port 80) when Addr is empty
 	if addr == "" {
-		return "http://localhost"
+		return scheme + "://localhost"
 	}
 
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		// Fallback if addr lacks a port (e.g., "localhost")
-		return "http://" + addr
+		return scheme + "://" + addr
 	}
 
 	// Empty host (":8080") or unspecified IP ("0.0.0.0", "::") -> "localhost"
@@ -42,5 +50,5 @@ func FriendlyURL(addr string) string {
 		host = "localhost"
 	}
 
-	return "http://" + net.JoinHostPort(host, port)
+	return scheme + "://" + net.JoinHostPort(host, port)
 }

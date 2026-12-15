@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
@@ -31,6 +32,7 @@ import (
 
 	util "hippopotamus"
 	"hippopotamus/common"
+	"hippopotamus/internal/tlsconfig"
 	"hippopotamus/quarantine"
 	"hippopotamus/security"
 	"hippopotamus/users"
@@ -119,6 +121,10 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	tlsConfig, err := tlsconfig.Load()
+	if err != nil {
+		return fmt.Errorf("configure HTTPS: %w", err)
+	}
 	db, err := openDatabase(options.dbPath)
 	if err != nil {
 		return fmt.Errorf("initialize application database: %w", err)
@@ -143,11 +149,11 @@ func run(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	logAdminStartup(slog.Default(), listener.Addr())
-	return serve(ctx, listener, router)
+	logAdminStartup(slog.Default(), listener.Addr(), tlsConfig != nil)
+	return serve(ctx, listener, router, tlsConfig)
 }
 
-func enrollmentURL(addr net.Addr) string {
+func enrollmentURL(addr net.Addr, secure ...bool) string {
 	host, port, err := net.SplitHostPort(addr.String())
 	if err != nil {
 		return ""
@@ -157,11 +163,15 @@ func enrollmentURL(addr net.Addr) string {
 	} else if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
 		host = "localhost"
 	}
-	return (&url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/"}).String()
+	scheme := "http"
+	if len(secure) > 0 && secure[0] {
+		scheme = "https"
+	}
+	return (&url.URL{Scheme: scheme, Host: net.JoinHostPort(host, port), Path: "/"}).String()
 }
 
-func logAdminStartup(logger *slog.Logger, addr net.Addr) {
-	logger.Info("admin server is running", "address", addr.String(), "enrollment_url", enrollmentURL(addr))
+func logAdminStartup(logger *slog.Logger, addr net.Addr, secure ...bool) {
+	logger.Info("admin server is running", "address", addr.String(), "enrollment_url", enrollmentURL(addr, secure...))
 }
 
 func openDatabase(path string) (*gorm.DB, error) {
@@ -188,14 +198,14 @@ func openDatabase(path string) (*gorm.DB, error) {
 	return db, nil
 }
 
-func serve(ctx context.Context, listener net.Listener, handler http.Handler) error {
+func serve(ctx context.Context, listener net.Listener, handler http.Handler, tlsConfig *tls.Config) error {
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serverErr := make(chan error, 1)
 	go func() {
-		serverErr <- server.Serve(listener)
+		serverErr <- tlsconfig.Serve(server, listener, tlsConfig)
 	}()
 
 	select {
