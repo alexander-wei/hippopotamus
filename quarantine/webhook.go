@@ -2,10 +2,13 @@ package quarantine
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -75,20 +78,21 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 		return
 	}
 	for _, config := range configs {
+		started := time.Now()
 		message, err := RenderQuarantineWebhookMessage(config.MessageTemplate, record.Uuid)
 		if err != nil {
-			logger.Error("Could not render quarantine webhook message", "webhook_id", config.ID, "error", err)
+			logger.Error("Could not render quarantine webhook message", "webhook_id", config.ID, "outcome", "template_error", "duration_ms", time.Since(started).Milliseconds())
 			continue
 		}
 		event.Msg = message
 		body, err := json.Marshal(event)
 		if err != nil {
-			logger.Error("Could not encode quarantine webhook event", "webhook_id", config.ID, "error", err)
+			logger.Error("Could not encode quarantine webhook event", "webhook_id", config.ID, "outcome", "encoding_error", "duration_ms", time.Since(started).Milliseconds())
 			continue
 		}
 		request, err := http.NewRequest(http.MethodPost, config.EndpointURL, bytes.NewReader(body))
 		if err != nil {
-			logger.Error("Could not create quarantine webhook request", "webhook_id", config.ID, "error", err)
+			logger.Error("Could not create quarantine webhook request", "webhook_id", config.ID, "outcome", "request_error", "error_type", fmt.Sprintf("%T", err), "duration_ms", time.Since(started).Milliseconds())
 			continue
 		}
 		for name, value := range config.Headers {
@@ -98,13 +102,16 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 
 		response, err := client.Do(request)
 		if err != nil {
-			logger.Error("Quarantine webhook delivery failed", "webhook_id", config.ID, "error", err)
+			logger.Error("Quarantine webhook delivery failed", "webhook_id", config.ID, "outcome", webhookDeliveryErrorCategory(err), "duration_ms", time.Since(started).Milliseconds())
 			continue
 		}
 		response.Body.Close()
+		duration := time.Since(started).Milliseconds()
 		if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-			logger.Error("Quarantine webhook returned an unsuccessful status", "webhook_id", config.ID, "status", response.StatusCode)
+			logger.Error("Quarantine webhook returned an unsuccessful status", "webhook_id", config.ID, "outcome", "http_error", "status", response.StatusCode, "duration_ms", duration)
+			continue
 		}
+		logger.Info("Quarantine webhook delivered", "webhook_id", config.ID, "outcome", "success", "status", response.StatusCode, "duration_ms", duration)
 	}
 }
 
@@ -152,4 +159,22 @@ func RenderQuarantineWebhookMessage(messageTemplate, sessionUUID string) (string
 
 func renderQuarantineWebhookMessage(messageTemplate string, record *SessionModel) (string, error) {
 	return RenderQuarantineWebhookMessage(messageTemplate, record.Uuid)
+}
+
+// webhookDeliveryErrorCategory returns a useful, non-sensitive error category.
+// Logging raw HTTP client errors can include the configured endpoint URL and
+// query string, so delivery logs record only the failure category.
+func webhookDeliveryErrorCategory(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) && networkError.Timeout() {
+		return "timeout"
+	}
+	var urlError *url.Error
+	if errors.As(err, &urlError) {
+		return "transport_error"
+	}
+	return "request_error"
 }
