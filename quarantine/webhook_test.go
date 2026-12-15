@@ -96,7 +96,6 @@ func assertQuarantineWebhookRequest(t *testing.T, r *http.Request) {
 	}
 }
 
-
 func TestQuarantineWebhookRequestTimeoutExceedsLambdaTimeout(t *testing.T) {
 	if quarantineWebhookRequestTimeout <= 30*time.Second {
 		t.Fatalf("webhook client timeout = %s, want more than the 30s receiver Lambda timeout", quarantineWebhookRequestTimeout)
