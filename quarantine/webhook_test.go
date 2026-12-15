@@ -94,4 +94,3 @@ func assertQuarantineWebhookRequest(t *testing.T, r *http.Request) {
 		t.Errorf("unexpected webhook body: %s", body)
 	}
 }
-
