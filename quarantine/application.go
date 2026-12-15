@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	util "hippopotamus"
+	"hippopotamus/internal/tlsconfig"
 	"hippopotamus/security"
 	"hippopotamus/users"
 	"net"
@@ -89,6 +90,10 @@ func (this *Poller) CheckForAuthorization(
 func (this *Poller) Authorizes(command util.Command) {}
 
 func (this *Poller) Main(sessionModel *SessionModel) error {
+	tlsConfig, err := tlsconfig.Load()
+	if err != nil {
+		return fmt.Errorf("configure HTTPS: %w", err)
+	}
 	ln, err := listenWithinPortRange(this.ports, func(port int) (net.Listener, error) {
 		this.Logger.Info(fmt.Sprintf("Attempting to listen on port %d", port))
 		return net.Listen("tcp", fmt.Sprintf(":%d", port))
@@ -98,7 +103,7 @@ func (this *Poller) Main(sessionModel *SessionModel) error {
 	}
 	this.Server.Addr = ln.Addr().String()
 	go func() {
-		if err := this.Server.Serve(ln); err != nil {
+		if err := tlsconfig.Serve(this.Server, ln, tlsConfig); err != nil {
 			this.Logger.Info(fmt.Sprintf("%#v", err))
 		}
 	}()
@@ -111,6 +116,11 @@ func (this *Poller) Main(sessionModel *SessionModel) error {
 			this.Logger.Info(fmt.Sprintf("%#v", err))
 		}
 	}()
+
+	scheme := "http"
+	if tlsConfig != nil {
+		scheme = "https"
+	}
 
 	// poll loop
 	//
@@ -130,8 +140,8 @@ func (this *Poller) Main(sessionModel *SessionModel) error {
 			break
 		}
 		this.Logger.Info("Waiting for quarantiner to finish")
-		this.Logger.Info(fmt.Sprintf("Session management %s/sessions/%s", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))
-		this.Logger.Info(fmt.Sprintf("Session release flow %s/sessions/%s/release", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))
+		this.Logger.Info(fmt.Sprintf("Session management %s/sessions/%s", util.FriendlyURLWithScheme(this.Server.Addr, scheme), sessionModel.Uuid))
+		this.Logger.Info(fmt.Sprintf("Session release flow %s/sessions/%s/release", util.FriendlyURLWithScheme(this.Server.Addr, scheme), sessionModel.Uuid))
 		// if it is good then break
 		select {
 		case <-ctx.Done():

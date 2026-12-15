@@ -36,6 +36,11 @@ mark_stage validate
 [[ -n "${ADMIN_PASSWORD//[[:space:]]/}" ]] || fail
 [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,30}$ && "$SSH_USER" != root ]] || fail
 
+tls_cert_input="${HIPPO_TLS_CERT:-}"
+tls_key_input="${HIPPO_TLS_KEY:-}"
+unset HIPPO_TLS_CERT HIPPO_TLS_KEY
+[[ -z "$tls_cert_input" && -z "$tls_key_input" || -n "$tls_cert_input" && -n "$tls_key_input" ]] || fail
+
 ssh_password_auth="${SSH_PASSWORD_AUTH:-false}"
 case "$ssh_password_auth" in
     true|false) ;;
@@ -117,6 +122,29 @@ KbdInteractiveAuthentication no
 EOF
 chmod 0644 /etc/ssh/sshd_config.d/00-hippopotamus.conf
 /usr/sbin/sshd -t || fail
+
+mark_stage tls-credentials
+if [[ -n "$tls_cert_input" || -n "$tls_key_input" ]]; then
+    tls_dir=/run/hippopotamus/tls
+    tls_cert_file="$tls_dir/tls.crt"
+    tls_key_file="$tls_dir/tls.key"
+    install -d -m 0700 -o "$ssh_uid" -g "$ssh_gid" "$tls_dir"
+    tls_cert_content="${tls_cert_input//\\n/$'\n'}"
+    tls_key_content="${tls_key_input//\\n/$'\n'}"
+    (umask 077; printf '%s' "$tls_cert_content" > "$tls_cert_file")
+    (umask 077; printf '%s' "$tls_key_content" > "$tls_key_file")
+    chown "$ssh_uid:$ssh_gid" "$tls_cert_file" "$tls_key_file"
+    chmod 0600 "$tls_cert_file" "$tls_key_file"
+    cert_public_key="$(openssl x509 -in "$tls_cert_file" -pubkey -noout | openssl pkey -pubin -outform DER | sha256sum)" || fail
+    key_public_key="$(openssl pkey -in "$tls_key_file" -passin pass: -pubout -outform DER | sha256sum)" || fail
+    [[ "$cert_public_key" == "$key_public_key" ]] || fail
+    unset cert_public_key key_public_key
+    export HIPPO_TLS_CERT_FILE="$tls_cert_file"
+    export HIPPO_TLS_KEY_FILE="$tls_key_file"
+    unset tls_cert_input tls_key_input tls_cert_content tls_key_content
+else
+    rm -f /run/hippopotamus/tls/tls.crt /run/hippopotamus/tls/tls.key || fail
+fi
 
 mark_stage launch
 sg "$SSH_USER" -c "cd '$home_dir' && exec /opt/go_build_hippopotamus_cmd_admin --admin-password \"\$ADMIN_PASSWORD\" --listen \"\${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}\"" &

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	util "hippopotamus"
+	"hippopotamus/internal/tlsconfig"
 	"hippopotamus/quarantine"
 	"hippopotamus/users"
 	"log/slog"
@@ -26,6 +27,12 @@ func main() {
 		),
 	)
 	dbOptions := util.DatabaseOptions{DbPath: util.DatabasePathFromEnv()}
+	tlsConfig, err := tlsconfig.Load()
+	if err != nil {
+		logger.Error("Could not configure HTTPS", "error", err)
+		return
+	}
+	tlsconfig.ExposeDefaultPaths(tlsConfig)
 
 	db := func() *gorm.DB {
 		if db, err := gorm.Open(sqlite.Open(dbOptions.DbPath), &gorm.Config{}); err == nil {
