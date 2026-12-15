@@ -68,8 +68,16 @@ func TestMain(m *testing.M) {
 	})
 
 	//Db.Create(&SessionModel{Uuid: "uuid", Command: Command{Command0: "", CommandArgs: []string{}}})
-	Session = *NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content", CommandArgs: []string{}})
-	AnotherSession = *NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content ", CommandArgs: []string{}})
+	session, err := NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content", CommandArgs: []string{}})
+	if err != nil {
+		panic(err)
+	}
+	Session = *session
+	anotherSession, err := NewSessionUoW(&util.Session{Db: Db}, util.Command{Command0: "content ", CommandArgs: []string{}})
+	if err != nil {
+		panic(err)
+	}
+	AnotherSession = *anotherSession
 
 	// Act.
 	os.Exit(m.Run())
@@ -79,12 +87,16 @@ func TestQuarantineLookup(t *testing.T) {
 	// Arrange.
 	repo := QuarantineRepository{Db}
 	// Act and assert.
-	assert.NotEmpty(t, repo.LookupSession(Session.Uuid))
+	quarantines, err := repo.LookupSession(Session.Uuid)
+	assert.NoError(t, err)
+	assert.NotEmpty(t, quarantines)
 }
 
 func TestNotQuarantineLookup(t *testing.T) {
 	// Arrange.
 	repo := QuarantineRepository{Db}
 	// Act and assert.
-	assert.Empty(t, repo.LookupSession(AnotherSession.Uuid))
+	quarantines, err := repo.LookupSession(AnotherSession.Uuid)
+	assert.NoError(t, err)
+	assert.Empty(t, quarantines)
 }

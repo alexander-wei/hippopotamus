@@ -77,11 +77,13 @@ func newApplicationRouter(controller Controller, session util.Session) *gin.Engi
 func (this *Poller) CheckForAuthorization(
 	session *SessionModel,
 	maxAttempts int,
-) bool {
+) (bool, error) {
 	var quarantines []QuarantineModel
-	this.Db.Where("session_id = ? AND deleted_at IS null", session.ID).Find(&quarantines)
+	if err := this.Db.Where("session_id = ? AND deleted_at IS null", session.ID).Find(&quarantines).Error; err != nil {
+		return false, fmt.Errorf("check session authorization: %w", err)
+	}
 
-	return len(quarantines) > 0 && this.Attempts < maxAttempts
+	return len(quarantines) > 0 && this.Attempts < maxAttempts, nil
 }
 
 func (this *Poller) Authorizes(command util.Command) {}
@@ -119,7 +121,14 @@ func (this *Poller) Main(sessionModel *SessionModel) error {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	//
-	for ctx.Err() == nil && this.CheckForAuthorization(sessionModel, 12) {
+	for ctx.Err() == nil {
+		authorized, err := this.CheckForAuthorization(sessionModel, 12)
+		if err != nil {
+			return err
+		}
+		if !authorized {
+			break
+		}
 		this.Logger.Info("Waiting for quarantiner to finish")
 		this.Logger.Info(fmt.Sprintf("Session management %s/sessions/%s", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))
 		this.Logger.Info(fmt.Sprintf("Session release flow %s/sessions/%s/release", util.FriendlyURL(this.Server.Addr), sessionModel.Uuid))

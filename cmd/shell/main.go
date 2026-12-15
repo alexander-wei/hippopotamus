@@ -57,57 +57,64 @@ func main() {
 		command = util.Command{Command0: os.Args[1], CommandArgs: os.Args[2:]}
 	}
 
-	replaceThisProcess(db, logger, command, quarantineRepository)
+	if err := replaceThisProcess(db, logger, command, quarantineRepository); err != nil {
+		logger.Error("Could not start command", "error", err)
+	}
 
 }
 
-func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, quarantineRepository quarantine.QuarantineRepository) {
+func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, quarantineRepository quarantine.QuarantineRepository) error {
 	defer quarantine.WaitForQuarantineWebhookDeliveries()
 
 	session := util.Session{Db: db, Logger: logger}
 
-	sessionModel := quarantine.NewSessionUoW(&session, command)
-	//
-	// ...
+	sessionModel, err := quarantine.NewSessionUoW(&session, command)
+	if err != nil {
+		return fmt.Errorf("create command session: %w", err)
+	}
 
 	// Normal sessions do not need a listener. Skipping the quarantiner keeps
 	// Hippopotamus' own status output out of the command's stdout/stderr while
 	// leaving the command's streams untouched when it is exec'd below.
-	if len(quarantineRepository.LookupSession(sessionModel.Uuid)) > 0 {
+	quarantines, err := quarantineRepository.LookupSession(sessionModel.Uuid)
+	if err != nil {
+		return fmt.Errorf("check command quarantine: %w", err)
+	}
+	if len(quarantines) > 0 {
 		listenPorts, err := quarantine.ListenPortRangeFromEnv()
 		if err != nil {
-			logger.Error("Invalid quarantiner listen-port range", "error", err)
-			return
+			return fmt.Errorf("invalid quarantiner listen-port range: %w", err)
 		}
 		poller := quarantine.NewPollerWithPortRange(quarantine.Controller{Session: session}, session, listenPorts)
 		if err := poller.Main(sessionModel); err != nil {
-			logger.Error("Quarantiner stopped", "error", err)
-			return
+			return fmt.Errorf("quarantiner stopped: %w", err)
 		}
 
-		if len(quarantineRepository.LookupSession(sessionModel.Uuid)) > 0 {
+		quarantines, err = quarantineRepository.LookupSession(sessionModel.Uuid)
+		if err != nil {
+			return fmt.Errorf("check command quarantine after authorization: %w", err)
+		}
+		if len(quarantines) > 0 {
 			logger.Info("Session is still quarantined. Exiting now.")
-			return
+			return nil
 		}
 		if err := db.Where("uuid = ?", sessionModel.Uuid).First(sessionModel).Error; err != nil {
-			logger.Error("Could not reload session after quarantine", "error", err)
-			return
+			return fmt.Errorf("reload session after quarantine: %w", err)
 		}
 		if sessionModel.RejectionReason != "" {
 			logger.Warn("Session rejected", "reason", sessionModel.RejectionReason)
-			return
+			return nil
 		}
 	}
 
 	// replace this process
 	quarantine.WaitForQuarantineWebhookDeliveries()
-	if err := syscall.Exec(func() string {
-		if path, err := exec.LookPath(command.Command0); err == nil {
-			return path
-		}
-		logger.Error(fmt.Sprintf("Cannot find executable %s", command.Command0))
-		panic("Cannot find executable " + command.Command0)
-	}(), slices.Concat([]string{command.Command0}, command.CommandArgs), os.Environ()); err != nil {
-		panic(err)
+	path, err := exec.LookPath(command.Command0)
+	if err != nil {
+		return fmt.Errorf("find executable %q: %w", command.Command0, err)
 	}
+	if err := syscall.Exec(path, slices.Concat([]string{command.Command0}, command.CommandArgs), os.Environ()); err != nil {
+		return fmt.Errorf("execute command: %w", err)
+	}
+	return nil
 }

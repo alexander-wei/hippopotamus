@@ -1,6 +1,7 @@
 package quarantine
 
 import (
+	"fmt"
 	"hippopotamus/common"
 
 	"gorm.io/gorm"
@@ -21,10 +22,14 @@ type QuarantineRepository struct {
 	Db *gorm.DB
 }
 
-func (this *QuarantineRepository) LookupSession(uuid string) []QuarantineModel {
+func (this *QuarantineRepository) LookupSession(uuid string) ([]QuarantineModel, error) {
 	var quarantines []QuarantineModel
 	var session SessionModel
-	this.Db.First(&session, "uuid = ?", uuid)
-	this.Db.Find(&quarantines, "session_id = ?", session.ID)
-	return quarantines
+	if err := this.Db.First(&session, "uuid = ?", uuid).Error; err != nil {
+		return nil, fmt.Errorf("load session for quarantine lookup: %w", err)
+	}
+	if err := this.Db.Find(&quarantines, "session_id = ?", session.ID).Error; err != nil {
+		return nil, fmt.Errorf("load session quarantines: %w", err)
+	}
+	return quarantines, nil
 }
