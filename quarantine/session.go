@@ -2,6 +2,7 @@
 package quarantine
 
 import (
+	"fmt"
 	"log/slog"
 
 	"hippopotamus"
@@ -19,15 +20,19 @@ type SessionModel struct {
 	util.Command    `embedding:"json"`
 }
 
-func NewSessionUoW(session *util.Session, command util.Command) *SessionModel {
+func NewSessionUoW(session *util.Session, command util.Command) (*SessionModel, error) {
 	record := &SessionModel{
 		Uuid:    uuid.New().String(),
 		Command: command,
 	}
-	session.Db.Create(record)
+	if err := session.Db.Create(record).Error; err != nil {
+		return nil, fmt.Errorf("persist session: %w", err)
+	}
 
 	var matchCandidates []MatchModel
-	session.Db.Find(&matchCandidates)
+	if err := session.Db.Find(&matchCandidates).Error; err != nil {
+		return nil, fmt.Errorf("load match rules: %w", err)
+	}
 	matches := make([]util.Matchable, 0, len(matchCandidates))
 	for _, match := range matchCandidates {
 		matches = append(matches, match)
@@ -40,13 +45,15 @@ func NewSessionUoW(session *util.Session, command util.Command) *SessionModel {
 			Match:     []MatchModel{}, // TODO
 			SessionID: record.ID,
 		}
-		if err := session.Db.Create(quarantined).Error; err == nil {
-			startQuarantineWebhookDelivery(*session, record)
-		} else if session.Logger != nil {
-			session.Logger.Error("Could not persist quarantine", "error", err)
-		} else {
-			slog.Error("Could not persist quarantine", "error", err)
+		if err := session.Db.Create(quarantined).Error; err != nil {
+			if session.Logger != nil {
+				session.Logger.Error("Could not persist quarantine", "error", err)
+			} else {
+				slog.Error("Could not persist quarantine", "error", err)
+			}
+			return nil, fmt.Errorf("persist quarantine: %w", err)
 		}
+		startQuarantineWebhookDelivery(*session, record)
 	}
-	return record
+	return record, nil
 }
