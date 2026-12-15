@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	quarantineWebhookRequestTimeout = 5 * time.Second
+	quarantineWebhookRequestTimeout = 35 * time.Second
 	quarantineWebhookSkipTLSVerify  = "HIPPO_WEBHOOK_SKIP_TLS_VERIFY"
 )
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	util "hippopotamus"
 )
@@ -95,3 +96,12 @@ func assertQuarantineWebhookRequest(t *testing.T, r *http.Request) {
 	}
 }
 
+
+func TestQuarantineWebhookRequestTimeoutExceedsLambdaTimeout(t *testing.T) {
+	if quarantineWebhookRequestTimeout <= 30*time.Second {
+		t.Fatalf("webhook client timeout = %s, want more than the 30s receiver Lambda timeout", quarantineWebhookRequestTimeout)
+	}
+	if quarantineWebhookRequestTimeout > 40*time.Second {
+		t.Fatalf("webhook client timeout = %s, want no more than a 10s margin over the receiver Lambda timeout", quarantineWebhookRequestTimeout)
+	}
+}
