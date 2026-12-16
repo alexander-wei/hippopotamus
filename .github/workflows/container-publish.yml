@@ -33,6 +33,8 @@ jobs:
             echo "::notice::A newer main commit superseded this release event"
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Logout of docker to avoid rate limit issue??
+        run: docker logout
       - uses: docker/setup-qemu-action@v3
         if: steps.freshness.outputs.publish == 'true'
         with:
