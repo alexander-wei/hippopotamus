@@ -9,7 +9,12 @@ RUN mkdir -p /out && \
     CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_shell ./cmd/shell && \
     CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_admin ./cmd/admin
 
-FROM --platform=$TARGETPLATFORM ubuntu:24.04
+FROM --platform=$TARGETPLATFORM ubuntu:24.04 AS runtime
+
+COPY --from=builder /usr/local/go /usr/local/go
+
+ENV GOROOT=/usr/local/go \
+    PATH="/usr/local/go/bin:${PATH}"
 
 # UV
 COPY --from=docker.io/astral/uv:latest /uv /uvx /bin/
@@ -27,9 +32,10 @@ RUN apt-get update && \
     openssl \
     login \
     sudo \
-    golang-1.27 \
     git && \
     rm -rf /var/lib/apt/lists/* && \
+    ln -s /usr/local/go/bin/go /usr/bin/go && \
+    ln -s /usr/local/go/bin/gofmt /usr/bin/gofmt && \
     mkdir -p /run/sshd
 
 COPY --from=builder /out/go_build_hippopotamus_cmd_shell /opt/
@@ -46,3 +52,13 @@ WORKDIR "/opt"
 
 # Run sshd in the foreground
 CMD ["/usr/sbin/sshd", "-D"]
+
+# Exercise Go from a normal non-root login shell in the runtime image. The CI
+# workflow builds this target for each supported platform.
+FROM runtime AS go-runtime-smoke
+RUN useradd --create-home --shell /bin/bash go-smoke && \
+    su - go-smoke -c 'set -eu; go version | grep -Eq "^go version go1[.]27([.]| )"; test "$(go env GOROOT)" = "/usr/local/go"; mkdir -p "$HOME/go-smoke"; cd "$HOME/go-smoke"; printf "%s\n" "package main" "func main() { println(\"go-runtime-smoke-ok\") }" > main.go; go build -o app main.go; test "$(./app)" = "go-runtime-smoke-ok"'
+
+# Keep the production image as the default target; CI explicitly selects the
+# smoke-test target above.
+FROM runtime AS final
