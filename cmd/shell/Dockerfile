@@ -27,7 +27,7 @@ RUN apt-get update && \
     openssl \
     login \
     sudo \
-    golang-1.26 \
+    golang-1.27 \
     git && \
     rm -rf /var/lib/apt/lists/* && \
     mkdir -p /run/sshd
