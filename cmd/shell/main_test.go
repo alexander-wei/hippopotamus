@@ -20,6 +20,33 @@ import (
 
 const normalExecHelperEnv = "HIPPO_TEST_NORMAL_EXEC_HELPER"
 
+func TestCommandStringLoadsUserPathFromBashrc(t *testing.T) {
+	home := t.TempDir()
+	binDir := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	gh := filepath.Join(binDir, "gh")
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\nprintf '%s\\n' 'gh-from-user-path'\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	bashrc := "PATH=\"$HOME/.local/bin:$PATH\"\nexport PATH\n"
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte(bashrc), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	command := commandString("bash -c gh")
+	cmd := exec.Command("/bin/bash", command.CommandArgs...)
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run SSH command string: %v\noutput: %s", err, output)
+	}
+	if !strings.Contains(string(output), "gh-from-user-path") {
+		t.Fatalf("command did not find executable from .bashrc PATH; output: %s", output)
+	}
+}
+
 func TestNormalSessionKeepsOnlyCommandOutput(t *testing.T) {
 	if os.Getenv(normalExecHelperEnv) == "1" {
 		runNormalExecHelper(t)

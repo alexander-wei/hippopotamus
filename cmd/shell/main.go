@@ -59,10 +59,7 @@ func main() {
 		v := strings.Fields(scanner.Text())
 		command = util.Command{Command0: v[0], CommandArgs: v[1:]}
 	} else if len(os.Args) == 3 && os.Args[1] == "-c" {
-		command = util.Command{Command0: "bash", CommandArgs: []string{
-			"-c", "-i", // Interactive forces bashrc. How better to do this? FIXME
-			os.Args[2],
-		}}
+		command = commandString(os.Args[2])
 	} else {
 		command = util.Command{Command0: os.Args[1], CommandArgs: os.Args[2:]}
 	}
@@ -71,6 +68,12 @@ func main() {
 		logger.Error("Could not start command", "error", err)
 	}
 
+}
+
+// commandString runs SSH's remote-command form in an interactive Bash so
+// that the SSH user's configured .bashrc environment is applied.
+func commandString(command string) util.Command {
+	return util.Command{Command0: "bash", CommandArgs: []string{"-i", "-c", command}}
 }
 
 func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, quarantineRepository quarantine.QuarantineRepository) error {
