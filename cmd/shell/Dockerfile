@@ -57,7 +57,7 @@ CMD ["/usr/sbin/sshd", "-D"]
 # workflow builds this target for each supported platform.
 FROM runtime AS go-runtime-smoke
 RUN useradd --create-home --shell /bin/bash go-smoke && \
-    su - go-smoke -c 'set -eu; go version | grep -Eq "^go version go1[.]27([.]| )"; test "$(go env GOROOT)" = "/usr/local/go"; mkdir -p "$HOME/go-smoke"; cd "$HOME/go-smoke"; printf "%s\n" "package main" "func main() { println(\"go-runtime-smoke-ok\") }" > main.go; go build -o app main.go; test "$(./app)" = "go-runtime-smoke-ok"'
+    su - go-smoke -c 'set -eu; go version | grep -Eq "^go version go1[.]27([.]| )"; test "$(go env GOROOT)" = "/usr/local/go"; mkdir -p "$HOME/go-smoke"; cd "$HOME/go-smoke"; printf "%s\n" "package main" "import \"fmt\"" "func main() { fmt.Println(\"go-runtime-smoke-ok\") }" > main.go; go build -o app main.go; test "$(./app)" = "go-runtime-smoke-ok"'
 
 # Keep the production image as the default target; CI explicitly selects the
 # smoke-test target above.
