@@ -26,7 +26,9 @@ RUN apt-get update && \
     openssh-server \
     openssl \
     login \
-    sudo && \
+    sudo \
+    golang-1.26 \
+    git && \
     rm -rf /var/lib/apt/lists/* && \
     mkdir -p /run/sshd
 
