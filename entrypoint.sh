@@ -53,6 +53,13 @@ case "$ssh_sudo" in
     *) fail ;;
 esac
 
+ssh_use_hippo_shell="${SSH_USE_HIPPO_SHELL:-false}"
+case "$ssh_use_hippo_shell" in
+    true) ssh_login_shell=/opt/go_build_hippopotamus_cmd_shell ;;
+    false) ssh_login_shell=/bin/bash ;;
+    *) fail ;;
+esac
+
 [[ -r "$SSH_AUTHORIZED_KEYS_FILE" && -s "$SSH_AUTHORIZED_KEYS_FILE" ]] || fail
 if [[ "$ssh_password_auth" == true ]]; then
     [[ -r "$SSH_PASSWORD_FILE" && -s "$SSH_PASSWORD_FILE" ]] || fail
@@ -60,7 +67,9 @@ fi
 
 mark_stage account
 if ! getent passwd "$SSH_USER" >/dev/null; then
-    useradd --create-home --user-group --shell /opt/go_build_hippopotamus_cmd_shell "$SSH_USER"
+    useradd --create-home --user-group --shell "$ssh_login_shell" "$SSH_USER"
+else
+    usermod --shell "$ssh_login_shell" "$SSH_USER"
 fi
 
 mark_stage home
