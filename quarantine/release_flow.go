@@ -170,8 +170,8 @@ const releaseSessionPage = `<!doctype html>
           return;
         }
 
-        const list = document.createElement("ol");
-        list.className = "list-group list-group-numbered";
+        const list = document.createElement("ul");
+        list.className = "list-group";
         for (const rule of rules) {
           const item = document.createElement("li");
           item.className = "list-group-item";
