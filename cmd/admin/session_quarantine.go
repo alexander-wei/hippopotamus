@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -21,11 +22,16 @@ const (
 	maxPageSize     = 100
 )
 
-var sessionUUIDPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var (
+	sessionUUIDPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	orderColumnPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
 
 type pageOptions struct {
-	page     int
-	pageSize int
+	page      int
+	pageSize  int
+	order     string
+	direction string
 }
 
 type pageResponse[T any] struct {
@@ -57,7 +63,35 @@ func parsePageOptions(c *gin.Context) (pageOptions, bool) {
 		}
 		options.pageSize = pageSize
 	}
+	options.order = c.Query("order")
+	options.direction = strings.ToUpper(c.Query("direction"))
+	if options.order == "" {
+		if options.direction != "" {
+			writeError(c, http.StatusBadRequest, "An order field is required when specifying a direction.")
+			return pageOptions{}, false
+		}
+		return options, true
+	}
+	if !orderColumnPattern.MatchString(options.order) {
+		writeError(c, http.StatusBadRequest, "Order must be a valid column name.")
+		return pageOptions{}, false
+	}
+	if options.direction == "" {
+		options.direction = "ASC"
+	}
+	if options.direction != "ASC" && options.direction != "DESC" {
+		writeError(c, http.StatusBadRequest, "Direction must be ASC or DESC.")
+		return pageOptions{}, false
+	}
 	return options, true
+}
+
+func applyPageOrder(query *gorm.DB, options pageOptions) *gorm.DB {
+	column := options.order
+	if column == "" {
+		column = "id"
+	}
+	return query.Order(clause.OrderByColumn{Column: clause.Column{Name: column}, Desc: options.direction == "DESC"})
 }
 
 func paginate[T any](items []T, options pageOptions) pageResponse[T] {
@@ -125,7 +159,7 @@ func (s *adminServer) listSessions(c *gin.Context) {
 		return
 	}
 	var sessions []quarantine.SessionModel
-	query := s.db.Order("id ASC")
+	query := applyPageOrder(s.db, options)
 	if uuid := c.Query("uuid"); uuid != "" {
 		if !validSessionUUID(uuid) {
 			writeError(c, http.StatusBadRequest, "Provide a valid session UUID filter.")
@@ -212,7 +246,7 @@ func (s *adminServer) listQuarantines(c *gin.Context) {
 		return
 	}
 	var quarantines []quarantine.QuarantineModel
-	query := s.db.Order("id ASC").Preload("Session").Preload("Match")
+	query := applyPageOrder(s.db, options).Preload("Session").Preload("Match")
 	if value := c.Query("session_id"); value != "" {
 		id, err := strconv.ParseUint(value, 10, strconv.IntSize)
 		if err != nil || id == 0 {
