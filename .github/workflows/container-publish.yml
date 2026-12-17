@@ -13,11 +13,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  prepare:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      packages: write
+    timeout-minutes: 10
+    outputs:
+      publish: ${{ steps.freshness.outputs.publish }}
+      version: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,49 +34,90 @@ jobs:
             echo "::notice::A newer main commit superseded this release event"
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Logout of docker to avoid rate limit issue??
-        run: docker logout
-      - uses: docker/setup-qemu-action@v3
-        if: steps.freshness.outputs.publish == 'true'
-        with:
-          platforms: arm64
-      - uses: docker/setup-buildx-action@v3
-        if: steps.freshness.outputs.publish == 'true'
       - name: Calculate next SemVer tag
         id: version
         if: steps.freshness.outputs.publish == 'true'
         run: |
           version="$(scripts/next-version.sh "$GITHUB_SHA")"
           echo "tag=$version" >> "$GITHUB_OUTPUT"
-      - name: Log in to GHCR
-        if: steps.freshness.outputs.publish == 'true'
-        uses: docker/login-action@v3
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Logout of docker to avoid rate limit issue??
+        run: docker logout
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push multi-platform image
-        if: steps.freshness.outputs.publish == 'true'
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push immutable architecture image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: cmd/shell/Dockerfile
           build-args: |
-            HIPPO_VERSION=${{ steps.version.outputs.tag }}
-          platforms: linux/amd64,linux/arm64
+            HIPPO_VERSION=${{ needs.prepare.outputs.version }}
+          platforms: ${{ matrix.platform }}
           push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.tag }}
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
-            ghcr.io/${{ github.repository }}:latest
+          tags: ghcr.io/${{ github.repository }}:sha-${{ github.sha }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=hippopotamus-publish-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=hippopotamus-publish-${{ matrix.arch }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ steps.version.outputs.tag }}
-      - name: Create and push Git version tag
-        if: steps.freshness.outputs.publish == 'true'
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+
+  manifest:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Publish multi-platform manifest with existing tags
         env:
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          IMAGE: ghcr.io/${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          docker buildx imagetools create \
+            --tag "$IMAGE:$VERSION" \
+            --tag "$IMAGE:$COMMIT" \
+            --tag "$IMAGE:latest" \
+            "$IMAGE:sha-$COMMIT-amd64" \
+            "$IMAGE:sha-$COMMIT-arm64"
+      - name: Create and push Git version tag
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.version }}
         run: |
           if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null; then
             tag_sha="$(git rev-list -n 1 "$RELEASE_TAG")"
