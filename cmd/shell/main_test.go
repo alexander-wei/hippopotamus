@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	util "hippopotamus"
+	"hippopotamus/execenv"
 	"hippopotamus/quarantine"
 
 	gormsqlite "gorm.io/driver/sqlite"
@@ -88,6 +89,7 @@ func runNormalExecHelper(t *testing.T) {
 		&quarantine.MatchModel{},
 		&quarantine.SessionModel{},
 		&quarantine.QuarantineModel{},
+		&execenv.EnvironmentVariable{},
 	); err != nil {
 		t.Fatalf("migrate test database: %v", err)
 	}
