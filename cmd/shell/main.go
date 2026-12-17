@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	util "hippopotamus"
+	"hippopotamus/execenv"
 	"hippopotamus/internal/tlsconfig"
 	"hippopotamus/quarantine"
 	"hippopotamus/users"
@@ -43,7 +44,7 @@ func main() {
 	}()
 	logger.Debug("Hippopotamus version", "version", util.Version)
 
-	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}, &execenv.EnvironmentVariable{}); err != nil {
 		logger.Error("Could not migrate database")
 		panic(err)
 	}
