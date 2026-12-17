@@ -75,9 +75,14 @@ func (this *Controller) ReleaseSessionDetails(c *gin.Context) {
 	}
 
 	command := append([]string{session.Command0}, session.CommandArgs...)
+	matchedRules := quarantine.MatchRuleSnapshots
+	if matchedRules == nil {
+		matchedRules = make([]MatchRuleSnapshot, 0)
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"uuid":    session.Uuid,
-		"command": strings.Join(command, " "),
+		"uuid":          session.Uuid,
+		"command":       strings.Join(command, " "),
+		"matched_rules": matchedRules,
 	})
 }
 
@@ -128,6 +133,7 @@ const releaseSessionPage = `<!doctype html>
       const authForm = document.getElementById("auth-form");
       const authCode = document.getElementById("auth-code");
       const details = document.getElementById("session-details");
+      const matchRuleDetails = document.getElementById("match-rule-details");
       const enlargeCommand = document.getElementById("enlarge-command");
       const commandDialog = document.getElementById("command-dialog");
       const dialogCommand = document.getElementById("command-dialog-content");
@@ -152,6 +158,59 @@ const releaseSessionPage = `<!doctype html>
       function showError(error) {
         message.textContent = error;
         message.className = "alert alert-danger";
+      }
+
+      function renderMatchRules(rules) {
+        matchRuleDetails.replaceChildren();
+        if (!Array.isArray(rules) || rules.length === 0) {
+          const empty = document.createElement("p");
+          empty.className = "text-body-secondary mb-0";
+          empty.textContent = "No recorded match-rule details are available for this quarantine.";
+          matchRuleDetails.append(empty);
+          return;
+        }
+
+        const list = document.createElement("ol");
+        list.className = "list-group list-group-numbered";
+        for (const rule of rules) {
+          const item = document.createElement("li");
+          item.className = "list-group-item";
+
+          const heading = document.createElement("h3");
+          heading.className = "h6";
+          heading.textContent = "Match rule #" + rule.id;
+          item.append(heading);
+
+          const patternLabel = document.createElement("div");
+          patternLabel.className = "fw-semibold";
+          patternLabel.textContent = "Pattern";
+          item.append(patternLabel);
+          const pattern = document.createElement("code");
+          pattern.className = "d-block text-break mb-2";
+          pattern.textContent = typeof rule.pattern === "string" ? rule.pattern : "";
+          item.append(pattern);
+
+          const tagsLabel = document.createElement("div");
+          tagsLabel.className = "fw-semibold";
+          tagsLabel.textContent = "Tags";
+          item.append(tagsLabel);
+          const tags = document.createElement("ul");
+          tags.className = "mb-0";
+          if (Array.isArray(rule.tags) && rule.tags.length > 0) {
+            for (const tag of rule.tags) {
+              const tagItem = document.createElement("li");
+              tagItem.textContent = tag.key + ": " + tag.value;
+              tags.append(tagItem);
+            }
+          } else {
+            const noTags = document.createElement("li");
+            noTags.textContent = "No tags";
+            tags.append(noTags);
+          }
+          item.append(tags);
+          list.append(item);
+        }
+        matchRuleDetails.append(list);
       }
 
       enlargeCommand.addEventListener("click", () => {
@@ -185,6 +244,7 @@ const releaseSessionPage = `<!doctype html>
           document.getElementById("session-uuid").textContent = session.uuid;
           const command = session.command || "";
           details.value = command;
+          renderMatchRules(session.matched_rules);
           dialogCommand.textContent = command;
           enlargeCommand.disabled = !command;
           document.getElementById("command-status").textContent = command ? "Recorded command loaded." : "No command is recorded for this session.";
@@ -299,6 +359,10 @@ const releaseSessionPage = `<!doctype html>
         </div>
         <pre id="command-dialog-content" class="border rounded bg-light p-3 font-monospace mb-0" role="region" aria-labelledby="command-dialog-title" tabindex="0"></pre>
       </dialog>
+      <section class="card card-body mb-3" aria-labelledby="match-rule-title">
+        <h2 id="match-rule-title" class="h5">Why this session was quarantined</h2>
+        <div id="match-rule-details" aria-live="polite"></div>
+      </section>
       <form id="release-form" class="card card-body">
         <label for="code" class="form-label">Authenticator code to release</label>
         <input id="code" name="code" class="form-control mb-3" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-describedby="code-help">

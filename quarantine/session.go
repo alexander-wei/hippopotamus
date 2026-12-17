@@ -41,9 +41,24 @@ func NewSessionUoW(session *util.Session, command util.Command) (*SessionModel, 
 	matched := command.Matches(matches)
 
 	if len(matched) > 0 {
+		matchedModels := make([]MatchModel, 0, len(matched))
+		matchRuleSnapshots := make([]MatchRuleSnapshot, 0, len(matched))
+		for _, matchedRule := range matched {
+			rule, ok := matchedRule.(MatchModel)
+			if !ok {
+				continue
+			}
+			matchedModels = append(matchedModels, rule)
+			matchRuleSnapshots = append(matchRuleSnapshots, MatchRuleSnapshot{
+				ID:      rule.ID,
+				Pattern: rule.Pattern,
+				Tags:    append([]common.Tag{}, rule.Tags.Tags...),
+			})
+		}
 		quarantined := &QuarantineModel{
-			Match:     []MatchModel{}, // TODO
-			SessionID: record.ID,
+			Match:              matchedModels,
+			MatchRuleSnapshots: matchRuleSnapshots,
+			SessionID:          record.ID,
 		}
 		if err := session.Db.Create(quarantined).Error; err != nil {
 			if session.Logger != nil {
