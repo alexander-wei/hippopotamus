@@ -13,9 +13,21 @@ import (
 type QuarantineModel struct {
 	gorm.Model
 	common.Tags
-	Match     []MatchModel `gorm:"many2many"`
-	SessionID uint
-	Session   SessionModel
+	Match []MatchModel `gorm:"many2many"`
+	// MatchRuleSnapshots preserve the rule data that caused quarantine even if
+	// the live match rule is later edited or removed. The release-details route
+	// explicitly selects the safe fields for TOTP-authenticated viewers.
+	MatchRuleSnapshots []MatchRuleSnapshot `json:"-" gorm:"serializer:json"`
+	SessionID          uint
+	Session            SessionModel
+}
+
+// MatchRuleSnapshot is the safe, immutable subset of a match rule captured
+// when a session is quarantined.
+type MatchRuleSnapshot struct {
+	ID      uint         `json:"id"`
+	Pattern string       `json:"pattern"`
+	Tags    []common.Tag `json:"tags"`
 }
 
 type QuarantineRepository struct {
