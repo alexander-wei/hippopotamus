@@ -271,7 +271,8 @@ func (s *adminServer) router() *gin.Engine {
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderVersionedPage(adminPage, util.Version)))
 	}
 	secure.GET("/", serveDashboard)
-	for _, page := range []string{"users", "matches", "exec-env-vars", "sessions", "quarantines", "webhook"} {
+	// Keep these UI pages distinct from the TOTP-protected quarantine API collection paths.
+	for _, page := range []string{"users", "matches/", "exec-env-vars", "sessions", "quarantines/", "webhook"} {
 		secure.GET("/"+page, serveDashboard)
 	}
 	secure.GET("/api/users", s.forwardManagement)

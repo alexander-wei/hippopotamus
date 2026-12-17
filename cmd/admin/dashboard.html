@@ -9,7 +9,7 @@ body{background:#f5f7fa}.sidebar{min-height:calc(100vh - 56px)}.sidebar .nav-lin
 </style>
 <script>
 const state={view:"users",page:1,pageSize:20,order:"",direction:"ASC",items:[],tagTarget:null,setupName:"",webhookConfigs:[]};
-const viewPaths={users:"/secure/users",matches:"/secure/matches","exec-env-vars":"/secure/exec-env-vars",sessions:"/secure/sessions",quarantines:"/secure/quarantines",webhook:"/secure/webhook"};
+const viewPaths={users:"/secure/users",matches:"/secure/matches/","exec-env-vars":"/secure/exec-env-vars",sessions:"/secure/sessions",quarantines:"/secure/quarantines/",webhook:"/secure/webhook"};
 const $=id=>document.getElementById(id);
 const pick=(o,...keys)=>{if(!o)return undefined;for(const k of keys){if(o[k]!==undefined)return o[k];const f=Object.keys(o).find(x=>x.toLowerCase()===k.toLowerCase());if(f)return o[f]}};
 const tagsOf=o=>pick(o,"tags")||[];
