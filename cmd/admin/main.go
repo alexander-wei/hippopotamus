@@ -32,6 +32,7 @@ import (
 
 	util "hippopotamus"
 	"hippopotamus/common"
+	"hippopotamus/execenv"
 	"hippopotamus/internal/tlsconfig"
 	"hippopotamus/quarantine"
 	"hippopotamus/security"
@@ -189,7 +190,7 @@ func openDatabase(path string) (*gorm.DB, error) {
 		sqlDB.SetMaxOpenConns(1)
 		sqlDB.SetMaxIdleConns(1)
 	}
-	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}, &execenv.EnvironmentVariable{}); err != nil {
 		if sqlDB, dbErr := db.DB(); dbErr == nil {
 			_ = sqlDB.Close()
 		}
@@ -294,6 +295,10 @@ func (s *adminServer) router() *gin.Engine {
 	secure.POST("/api/quarantine-webhooks", s.createQuarantineWebhookConfig)
 	secure.PUT("/api/quarantine-webhooks/:id", s.updateQuarantineWebhookConfig)
 	secure.DELETE("/api/quarantine-webhooks/:id", s.deleteQuarantineWebhookConfig)
+	secure.GET("/api/exec-env-vars", s.listExecEnvVars)
+	secure.POST("/api/exec-env-vars", s.createExecEnvVar)
+	secure.PUT("/api/exec-env-vars/:id", s.updateExecEnvVar)
+	secure.DELETE("/api/exec-env-vars/:id", s.deleteExecEnvVar)
 	secure.POST("/api/users", s.createUser)
 	secure.POST("/api/users/:name/totp/verify", protection.Middleware(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.
