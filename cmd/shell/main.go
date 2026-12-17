@@ -127,7 +127,12 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 	if err != nil {
 		return fmt.Errorf("find executable %q: %w", command.Command0, err)
 	}
-	if err := syscall.Exec(path, slices.Concat([]string{command.Command0}, command.CommandArgs), os.Environ()); err != nil {
+	configuredEnvironment, err := execenv.List(db)
+	if err != nil {
+		return fmt.Errorf("load configured environment variables: %w", err)
+	}
+	environment := execenv.Merge(os.Environ(), configuredEnvironment)
+	if err := syscall.Exec(path, slices.Concat([]string{command.Command0}, command.CommandArgs), environment); err != nil {
 		return fmt.Errorf("execute command: %w", err)
 	}
 	return nil

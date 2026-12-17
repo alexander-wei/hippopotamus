@@ -40,3 +40,34 @@ func List(db *gorm.DB) ([]EnvironmentVariable, error) {
 	}
 	return variables, nil
 }
+
+// Merge overlays configured entries on a runtime environment while preserving
+// unrelated runtime entries and their order.
+func Merge(runtime []string, configured []EnvironmentVariable) []string {
+	values := make(map[string]string, len(configured))
+	for _, variable := range configured {
+		values[variable.Name] = variable.Value
+	}
+
+	merged := make([]string, 0, len(runtime)+len(configured))
+	applied := make(map[string]bool, len(configured))
+	for _, entry := range runtime {
+		name, _, hasValue := strings.Cut(entry, "=")
+		value, configuredName := values[name]
+		if hasValue && configuredName {
+			if !applied[name] {
+				merged = append(merged, name+"="+value)
+				applied[name] = true
+			}
+			continue
+		}
+		merged = append(merged, entry)
+	}
+	for _, variable := range configured {
+		if !applied[variable.Name] {
+			merged = append(merged, variable.Name+"="+variable.Value)
+			applied[variable.Name] = true
+		}
+	}
+	return merged
+}
