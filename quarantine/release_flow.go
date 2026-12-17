@@ -1,6 +1,8 @@
 package quarantine
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"strings"
@@ -19,8 +21,21 @@ func (this *Controller) ReleaseSessionFlow(c *gin.Context) {
 	}
 
 	c.Header("Cache-Control", "no-store")
-	c.Header("Content-Security-Policy", "default-src 'none'; style-src https://cdn.jsdelivr.net; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	c.Header("Content-Security-Policy", releaseSessionPageContentSecurityPolicy())
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(releaseSessionPage))
+}
+
+func releaseSessionPageContentSecurityPolicy() string {
+	styleSource := ""
+	const styleTag = "<style>"
+	if start := strings.Index(releaseSessionPage, styleTag); start >= 0 {
+		start += len(styleTag)
+		if end := strings.Index(releaseSessionPage[start:], "</style>"); end >= 0 {
+			hash := sha256.Sum256([]byte(releaseSessionPage[start : start+end]))
+			styleSource = "'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "' "
+		}
+	}
+	return "default-src 'none'; style-src " + styleSource + "https://cdn.jsdelivr.net; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }
 
 func noStore() gin.HandlerFunc {
@@ -74,11 +89,49 @@ const releaseSessionPage = `<!doctype html>
   <meta name="robots" content="noindex, nofollow">
   <title>Release quarantined session · Hippopotamus</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    .command-display {
+      max-height: 16rem;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    dialog {
+      border: 0;
+      border-radius: .75rem;
+      box-shadow: 0 1rem 3rem #0003;
+      max-inline-size: min(42rem, calc(100vw - 1rem));
+      inline-size: calc(100% - 1rem);
+      max-block-size: 90vh;
+      max-block-size: 90dvh;
+      overflow: auto;
+      padding: 1rem;
+    }
+
+    dialog::backdrop {
+      background: #10182888;
+    }
+
+    #command-dialog-content {
+      max-height: 65vh;
+      max-height: 65dvh;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+  </style>
   <script>
     document.addEventListener("DOMContentLoaded", () => {
       const authForm = document.getElementById("auth-form");
       const authCode = document.getElementById("auth-code");
       const details = document.getElementById("session-details");
+      const enlargeCommand = document.getElementById("enlarge-command");
+      const commandDialog = document.getElementById("command-dialog");
+      const dialogCommand = document.getElementById("command-dialog-content");
+      const closeCommandDialog = document.getElementById("close-command-dialog");
       const sessionStep = document.getElementById("session-step");
       const releaseStep = document.getElementById("release-step");
       const form = document.getElementById("release-form");
@@ -101,6 +154,14 @@ const releaseSessionPage = `<!doctype html>
         message.className = "alert alert-danger";
       }
 
+      enlargeCommand.addEventListener("click", () => {
+        dialogCommand.textContent = details.value;
+        commandDialog.showModal();
+        closeCommandDialog.focus();
+      });
+      closeCommandDialog.addEventListener("click", () => commandDialog.close());
+      commandDialog.addEventListener("close", () => enlargeCommand.focus());
+
       authForm.addEventListener("submit", async (event) => {
         event.preventDefault();
         message.className = "alert d-none";
@@ -122,8 +183,11 @@ const releaseSessionPage = `<!doctype html>
           }
           const session = await response.json();
           document.getElementById("session-uuid").textContent = session.uuid;
-          details.value = session.command || "";
-          document.getElementById("command-status").textContent = details.value ? "Recorded command loaded." : "No command is recorded for this session.";
+          const command = session.command || "";
+          details.value = command;
+          dialogCommand.textContent = command;
+          enlargeCommand.disabled = !command;
+          document.getElementById("command-status").textContent = command ? "Recorded command loaded." : "No command is recorded for this session.";
           sessionStep.classList.add("d-none");
           releaseStep.classList.remove("d-none");
           message.className = "alert d-none";
@@ -221,10 +285,20 @@ const releaseSessionPage = `<!doctype html>
       <div class="card card-body mb-3">
         <h2 class="h5">Session details</h2>
         <dl><dt>Session UUID</dt><dd id="session-uuid" class="font-monospace"></dd></dl>
-        <label for="session-details" class="form-label">Command and arguments</label>
-        <textarea id="session-details" class="form-control font-monospace w-100 mw-100" rows="6" readonly spellcheck="false" aria-describedby="command-status"></textarea>
+        <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-2">
+          <label for="session-details" class="form-label mb-0">Command and arguments</label>
+          <button id="enlarge-command" class="btn btn-outline-secondary btn-sm align-self-start align-self-sm-auto" type="button" aria-haspopup="dialog" aria-controls="command-dialog" disabled>Enlarge command</button>
+        </div>
+        <textarea id="session-details" class="command-display form-control font-monospace mb-2" rows="6" wrap="soft" readonly spellcheck="false" aria-describedby="command-status"></textarea>
         <div id="command-status" class="form-text" role="status" aria-live="polite">Command details are available after authentication.</div>
       </div>
+      <dialog id="command-dialog" aria-labelledby="command-dialog-title">
+        <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+          <h2 id="command-dialog-title" class="h5 mb-0">Command and arguments</h2>
+          <button id="close-command-dialog" class="btn btn-outline-secondary" type="button" autofocus>Close</button>
+        </div>
+        <pre id="command-dialog-content" class="border rounded bg-light p-3 font-monospace mb-0" role="region" aria-labelledby="command-dialog-title" tabindex="0"></pre>
+      </dialog>
       <form id="release-form" class="card card-body">
         <label for="code" class="form-label">Authenticator code to release</label>
         <input id="code" name="code" class="form-control mb-3" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-describedby="code-help">
