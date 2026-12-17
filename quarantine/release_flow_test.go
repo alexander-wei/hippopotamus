@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,22 @@ type deniedReleaseResponses struct {
 	page    *httptest.ResponseRecorder
 	missing *httptest.ResponseRecorder
 	invalid *httptest.ResponseRecorder
+}
+
+func TestReleasePageCommandViewerIsResponsiveAndAccessible(t *testing.T) {
+	for _, feature := range []string{
+		`name="viewport" content="width=device-width, initial-scale=1"`,
+		`overflow-wrap: anywhere;`,
+		`aria-haspopup="dialog"`,
+		`<dialog id="command-dialog" aria-labelledby="command-dialog-title">`,
+		`commandDialog.showModal();`,
+		`commandDialog.addEventListener("close", () => enlargeCommand.focus());`,
+		`details.value = command;`,
+	} {
+		if !strings.Contains(releaseSessionPage, feature) {
+			t.Errorf("release page is missing command-viewer feature %q", feature)
+		}
+	}
 }
 
 func TestSessionReleaseFlowRequiresTOTPAndReleasesQuarantine(t *testing.T) {
@@ -105,7 +122,7 @@ func assertDeniedRelease(t *testing.T, fixture releaseFixture, responses deniedR
 	// Assert page availability and rejection of missing/invalid codes.
 	if responses.page.Code != http.StatusOK ||
 		responses.page.Header().Get("Cache-Control") != "no-store" ||
-		responses.page.Header().Get("Content-Security-Policy") == "" {
+		responses.page.Header().Get("Content-Security-Policy") != releaseSessionPageContentSecurityPolicy() {
 		t.Fatalf("release page status/headers = %d, %v", responses.page.Code, responses.page.Header())
 	}
 	if responses.missing.Code != http.StatusUnauthorized || responses.invalid.Code != http.StatusUnauthorized {
