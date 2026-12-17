@@ -265,11 +265,15 @@ func (s *adminServer) router() *gin.Engine {
 	router.GET("/", s.requireAdminSession(), func(c *gin.Context) { c.Redirect(http.StatusFound, "/secure/") })
 	secure := router.Group("/secure", s.requireAdminSession())
 	secure.POST("/api/logout", s.logout)
-	secure.GET("/", func(c *gin.Context) {
+	serveDashboard := func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderVersionedPage(adminPage, util.Version)))
-	})
+	}
+	secure.GET("/", serveDashboard)
+	for _, page := range []string{"users", "matches", "exec-env-vars", "sessions", "quarantines", "webhook"} {
+		secure.GET("/"+page, serveDashboard)
+	}
 	secure.GET("/api/users", s.forwardManagement)
 	secure.GET("/api/users/:name", s.forwardManagement)
 	secure.PUT("/api/users/:name/tags", s.forwardManagement)
@@ -405,7 +409,7 @@ func (s *adminServer) requireAdminSession() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if !s.hasAdminSession(c.Request) {
-			if strings.HasPrefix(c.Request.URL.Path, "/secure/api/") || c.Request.URL.Path == "/secure/users" || strings.HasPrefix(c.Request.URL.Path, "/secure/users/") || c.Request.URL.Path == "/secure/totp" {
+			if strings.HasPrefix(c.Request.URL.Path, "/secure/api/") || (c.Request.URL.Path == "/secure/users" && c.Request.Method != http.MethodGet) || strings.HasPrefix(c.Request.URL.Path, "/secure/users/") || c.Request.URL.Path == "/secure/totp" {
 				writeError(c, http.StatusUnauthorized, "Admin login required.")
 			} else {
 				c.Redirect(http.StatusFound, "/login")
