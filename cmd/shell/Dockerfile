@@ -28,11 +28,13 @@ RUN uv python install 3.15 --default && \
 
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ca-certificates \
     openssh-server \
     openssl \
     login \
     sudo \
     git && \
+    update-ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     ln -s /usr/local/go/bin/go /usr/bin/go && \
     ln -s /usr/local/go/bin/gofmt /usr/bin/gofmt && \
