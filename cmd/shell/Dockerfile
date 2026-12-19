@@ -7,8 +7,7 @@ RUN go mod download
 COPY . .
 RUN mkdir -p /out && \
     CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_shell ./cmd/shell && \
-    CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_admin ./cmd/admin && \
-    CGO_ENABLED=0 go build -o /out/go_build_hippopotamus_cmd_sandbox ./cmd/sandbox
+    CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_admin ./cmd/admin
 
 FROM --platform=$TARGETPLATFORM ubuntu:24.04 AS runtime
 
@@ -42,9 +41,18 @@ RUN apt-get update && \
     ln -s /usr/local/go/bin/gofmt /usr/bin/gofmt && \
     mkdir -p /run/sshd
 
+# Fixed, non-login identity for commands launched from the Hippopotamus shell.
+# Keep it outside the dynamic SSH account and its groups, including any DB group.
+RUN useradd --uid 65532 --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin --user-group hippo-command && \
+    printf '%s\n' \
+        'ALL ALL=(#65532) NOPASSWD: SETENV: /usr/bin/setpriv --no-new-privs -- *' \
+        > /etc/sudoers.d/hippopotamus-command && \
+    chmod 0440 /etc/sudoers.d/hippopotamus-command && \
+    visudo -cf /etc/sudoers.d/hippopotamus-command
+
 COPY --from=builder /out/go_build_hippopotamus_cmd_shell /opt/
 COPY --from=builder /out/go_build_hippopotamus_cmd_admin /opt/
-COPY --from=builder /out/go_build_hippopotamus_cmd_sandbox /opt/
 COPY ./entrypoint.sh /opt/
 
 # Create the SSH account and install runtime credentials only when the container starts.

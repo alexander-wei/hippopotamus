@@ -2,9 +2,6 @@
 set -Eeuo pipefail
 
 stage=initialize
-sandbox_user=hippo-command
-sandbox_group=sandbox-workspace
-db_group=hippopotamus-db
 
 report_failure() {
     local status="$1"
@@ -37,7 +34,7 @@ mark_stage validate
 [[ -n "${SSH_PASSWORD_FILE:-}" ]] || fail
 [[ -n "${ADMIN_PASSWORD:-}" ]] || fail
 [[ -n "${ADMIN_PASSWORD//[[:space:]]/}" ]] || fail
-[[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,30}$ && "$SSH_USER" != root && "$SSH_USER" != all && "$SSH_USER" != "$sandbox_user" ]] || fail
+[[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]{0,30}$ && "$SSH_USER" != root ]] || fail
 
 tls_cert_input="${HIPPO_TLS_CERT:-}"
 tls_key_input="${HIPPO_TLS_KEY:-}"
@@ -56,12 +53,10 @@ case "$ssh_sudo" in
     *) fail ;;
 esac
 
-ssh_use_hippo_shell="${SSH_USE_HIPPO_SHELL:-true}"
+ssh_use_hippo_shell="${SSH_USE_HIPPO_SHELL:-false}"
 case "$ssh_use_hippo_shell" in
     true) ssh_login_shell=/opt/go_build_hippopotamus_cmd_shell ;;
-    # A normal login shell would bypass command isolation and is no longer
-    # supported; fail closed rather than silently run commands unsandboxed.
-    false) fail ;;
+    false) ssh_login_shell=/bin/bash ;;
     *) fail ;;
 esac
 
@@ -80,91 +75,20 @@ fi
 mark_stage home
 ssh_uid="$(id -u "$SSH_USER")"
 ssh_gid="$(id -g "$SSH_USER")"
-[[ "$ssh_uid" =~ ^[0-9]+$ && "$ssh_uid" -ne 0 && "$ssh_gid" =~ ^[0-9]+$ && "$ssh_gid" -ne 0 ]] || fail
+[[ "$ssh_uid" =~ ^[0-9]+$ && "$ssh_uid" -ne 0 ]] || fail
 home_dir="$(getent passwd "$SSH_USER" | cut -d: -f6)"
-[[ "$home_dir" == /* && "$home_dir" != / && ! -L "$home_dir" ]] || fail
-
-mark_stage sandbox-account
-if ! getent group "$db_group" >/dev/null; then
-    groupadd --system "$db_group"
-fi
-if ! getent group "$sandbox_group" >/dev/null; then
-    groupadd --system "$sandbox_group"
-fi
-if ! getent passwd "$sandbox_user" >/dev/null; then
-    useradd --system --no-user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid "$sandbox_group" "$sandbox_user"
-else
-    usermod --groups "" --home /nonexistent --shell /usr/sbin/nologin --gid "$sandbox_group" "$sandbox_user"
-fi
-usermod --lock "$sandbox_user"
-sandbox_uid="$(id -u "$sandbox_user")"
-sandbox_gid="$(id -g "$sandbox_user")"
-[[ "$sandbox_uid" =~ ^[0-9]+$ && "$sandbox_uid" -ne 0 && "$sandbox_uid" -ne "$ssh_uid" ]] || fail
-[[ "$sandbox_gid" =~ ^[0-9]+$ && "$sandbox_gid" -ne 0 ]] || fail
-[[ "$(id -gn "$sandbox_user")" == "$sandbox_group" && "$(id -G "$sandbox_user")" == "$sandbox_gid" ]] || fail
-usermod --append --groups "$db_group,$sandbox_group" "$SSH_USER"
-db_gid="$(getent group "$db_group" | cut -d: -f3)"
-[[ "$db_gid" =~ ^[0-9]+$ && "$db_gid" -ne 0 && "$db_gid" -ne "$sandbox_gid" ]] || fail
-
-mark_stage home
+[[ "$home_dir" == /* ]] || fail
 if [[ ! -d "$home_dir" ]]; then
-    install -d -m 2770 -o "$ssh_uid" -g "$sandbox_gid" "$home_dir"
+    install -d -m 0750 -o "$ssh_uid" -g "$ssh_gid" "$home_dir"
 fi
-chown "$ssh_uid:$sandbox_gid" "$home_dir"
-chmod 2770 "$home_dir"
 
-# The shell controller retains database access through a dedicated group, but
-# sandbox commands cannot traverse the DB directory. Keep the DB outside the
-# SSH home so a writable command workspace never implies DB access.
-db_path_input="${SQLITE_DB_PATH:-/var/lib/hippopotamus/hippopotamus.db}"
-[[ "$db_path_input" == /* && "$db_path_input" != *[[:space:]]* ]] || fail
-[[ ! -L "$db_path_input" ]] || fail
-db_path="$(realpath -m -- "$db_path_input")"
-[[ "$db_path" =~ ^/[A-Za-z0-9_./-]+$ ]] || fail
-db_dir="$(dirname -- "$db_path")"
-case "$db_dir" in
-    /|/bin|/bin/*|/boot|/boot/*|/dev|/dev/*|/etc|/etc/*|/home|/home/*|/lib|/lib/*|/lib32|/lib32/*|/lib64|/lib64/*|/libx32|/libx32/*|/media|/media/*|/mnt|/mnt/*|/opt|/opt/*|/proc|/proc/*|/root|/root/*|/run|/run/*|/sbin|/sbin/*|/srv|/sys|/sys/*|/tmp|/tmp/*|/usr|/usr/*|/var|/var/cache|/var/cache/*|/var/lib|/var/log|/var/log/*|/var/tmp|/var/tmp/*|"$home_dir"|"$home_dir"/*) fail ;;
-esac
-[[ ! -d "$db_path" ]] || fail
-install -d -m 2770 -o root -g "$db_gid" "$db_dir"
-chown root:"$db_gid" "$db_dir"
-chmod 2770 "$db_dir"
-
-# Move the legacy database only when every destination is absent; do not
-# overwrite an orphaned SQLite sidecar on a restart or partial migration.
-if [[ -z "${SQLITE_DB_PATH:-}" || "$db_path" == /var/lib/hippopotamus/hippopotamus.db ]]; then
-    legacy_db="$home_dir/hippopotamus.db"
-    if [[ -e "$legacy_db" ]]; then
-        [[ ! -L "$legacy_db" && ! -e "$db_path" && ! -L "$db_path" ]] || fail
-        for suffix in "" -wal -shm -journal; do
-            legacy_file="$legacy_db$suffix"
-            if [[ -e "$legacy_file" ]]; then
-                [[ ! -L "$legacy_file" && ! -e "$db_path$suffix" && ! -L "$db_path$suffix" ]] || fail
-            fi
-        done
-        for suffix in "" -wal -shm -journal; do
-            legacy_file="$legacy_db$suffix"
-            if [[ -e "$legacy_file" ]]; then
-                mv -- "$legacy_file" "$db_path$suffix"
-            fi
-        done
-    fi
-fi
-for suffix in "" -wal -shm -journal; do
-    [[ ! -L "$db_path$suffix" ]] || fail
-done
-touch -- "$db_path"
-for suffix in "" -wal -shm -journal; do
-    if [[ -e "$db_path$suffix" ]]; then
-        chown root:"$db_gid" "$db_path$suffix"
-        chmod 0660 "$db_path$suffix"
-    fi
-done
-export SQLITE_DB_PATH="$db_path"
-runuser -u "$SSH_USER" -- test -w "$db_path" || fail
-if runuser -u "$sandbox_user" -- test -x "$db_dir"; then
-    fail
-fi
+# Preserve the default relative DB path and let the SSH account write it even
+# though the admin process keeps the container's inherited UID.
+db_path="$home_dir/hippopotamus.db"
+[[ ! -L "$db_path" ]] || fail
+touch "$db_path"
+chown "$ssh_uid:$ssh_gid" "$db_path"
+chmod 0660 "$db_path"
 
 mark_stage ssh-credentials
 install -d -m 0700 -o "$ssh_uid" -g "$ssh_gid" "$home_dir/.ssh"
@@ -184,19 +108,11 @@ printf '%s:%s\n' "$SSH_USER" "$ssh_password" | chpasswd
 unset ssh_password
 
 mark_stage ssh-policy
-# Remove any legacy broad-sudo grants from a prior container startup. The
-# shell needs only the one passwordless transition to the sandbox helper.
-gpasswd -d "$SSH_USER" sudo >/dev/null 2>&1 || true
-if id -Gn "$SSH_USER" | tr ' ' '\n' | grep -Fxq sudo; then
-    fail
-fi
-rm -f -- "/etc/sudoers.d/$SSH_USER"
-sudoers_file=/etc/sudoers.d/hippopotamus-command
-printf 'Defaults:%s closefrom_override\n%s ALL=(%s) NOPASSWD: /opt/go_build_hippopotamus_cmd_sandbox\n' "$SSH_USER" "$SSH_USER" "$sandbox_user" > "$sudoers_file"
-chmod 0440 "$sudoers_file"
-visudo -cf "$sudoers_file" >/dev/null
 if [[ "$ssh_sudo" == true ]]; then
-    printf 'entrypoint: SSH_SUDO=true is deprecated; only the sandbox helper is allowed, never root or arbitrary sudo.\n' >&2
+    usermod -aG sudo "$SSH_USER"
+    printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$SSH_USER" > "/etc/sudoers.d/$SSH_USER"
+    chmod 0440 "/etc/sudoers.d/$SSH_USER"
+    visudo -cf "/etc/sudoers.d/$SSH_USER" >/dev/null
 fi
 
 mark_stage ssh-config
@@ -212,7 +128,6 @@ PermitRootLogin no
 PubkeyAuthentication yes
 PasswordAuthentication $sshd_password_auth
 KbdInteractiveAuthentication no
-SetEnv SQLITE_DB_PATH=$db_path
 EOF
 chmod 0644 /etc/ssh/sshd_config.d/00-hippopotamus.conf
 /usr/sbin/sshd -t || fail
@@ -241,29 +156,6 @@ else
 fi
 
 mark_stage launch
-umask 0007
-
-# The admin service runs as the configured SSH_USER (commonly "hippo"), not
-# UID 0. Keep only the DB/workspace supplementary groups and NET_BIND_SERVICE
-# needed to bind below ip_unprivileged_port_start. Compose must retain this
-# capability in the container bounding set; sandbox commands never receive it.
-admin_supplementary_groups=()
-if [[ "$db_gid" != "$ssh_gid" ]]; then
-    admin_supplementary_groups+=("$db_gid")
-fi
-if [[ "$sandbox_gid" != "$ssh_gid" ]]; then
-    admin_supplementary_groups+=("$sandbox_gid")
-fi
-((${#admin_supplementary_groups[@]} > 0)) || fail
-admin_groups="$(IFS=,; printf '%s' "${admin_supplementary_groups[*]}")"
-setpriv --list-caps | grep -Fxq net_bind_service || fail
-admin_drop_caps="$(setpriv --list-caps | awk '$0 != "net_bind_service" { if (seen++) printf ","; printf "-%s", $0 }')"
-[[ -n "$admin_drop_caps" ]] || fail
-
-setpriv --reuid "$ssh_uid" --regid "$ssh_gid" --groups "$admin_groups" \
-    --bounding-set="$admin_drop_caps" --inh-caps=-all,+net_bind_service \
-    --ambient-caps=-all,+net_bind_service -- \
-    /opt/go_build_hippopotamus_cmd_admin --admin-password "$ADMIN_PASSWORD" \
-    --listen "${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}" &
+sg "$SSH_USER" -c "cd '$home_dir' && exec /opt/go_build_hippopotamus_cmd_admin --admin-password \"\$ADMIN_PASSWORD\" --listen \"\${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}\"" &
 
 exec "$@"

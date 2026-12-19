@@ -96,8 +96,7 @@ func runNormalExecHelper(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	// This existing process-replacement test runs outside the container and
-	// verifies stream preservation, not the sudo/seccomp runtime integration.
+	// This host-side test verifies process replacement, not container sudo policy.
 	sandboxLauncher = func(path string, command util.Command, environment []string) error {
 		argv := append([]string{command.Command0}, command.CommandArgs...)
 		return syscall.Exec(path, argv, environment)
