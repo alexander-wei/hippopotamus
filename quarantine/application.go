@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -52,25 +53,32 @@ func NewApplicationRouter(session util.Session) *gin.Engine {
 func newApplicationRouter(controller Controller, session util.Session) *gin.Engine {
 	app := gin.Default()
 	protection := security.NewProtection(security.DefaultConfig())
-	secure := app.Group("/secure", noStore(), protection.Middleware(), users.TotpMiddleware(session.Db))
-	secure.POST("/matches", controller.CreateMatch)
-	secure.GET("/matches", controller.GetMatches)
+	secure := app.Group("/secure", noStore())
+	ipProtected := secure.Group("", protection.Middleware(), users.TotpMiddleware(session.Db))
+	// Release PIN attempts key by the quarantined target's stable session UUID,
+	// not the source client IP or the secret PIN itself.
+	releasePINProtected := secure.Group("", protection.MiddlewareWithKey(func(c *gin.Context) string {
+		return "quarantine-release-session:" + strings.ToLower(c.Param("uuid"))
+	}), users.TotpMiddleware(session.Db))
 
-	secure.GET("/quarantines/:id", controller.GetQuarantine)
-	secure.GET("/quarantines", controller.GetQuarantines)
+	ipProtected.POST("/matches", controller.CreateMatch)
+	ipProtected.GET("/matches", controller.GetMatches)
 
-	secure.GET("/sessions/:uuid", controller.GetSession)
+	ipProtected.GET("/quarantines/:id", controller.GetQuarantine)
+	ipProtected.GET("/quarantines", controller.GetQuarantines)
+
+	ipProtected.GET("/sessions/:uuid", controller.GetSession)
 	app.GET("/sessions/:uuid/release", controller.ReleaseSessionFlow)
-	secure.POST("/sessions/:uuid/release/details", controller.ReleaseSessionDetails)
-	secure.GET("/sessions/:uuid/allow", controller.AllowSession)
-	secure.POST("/sessions/:uuid/reject", controller.RejectSession)
+	releasePINProtected.POST("/sessions/:uuid/release/details", controller.ReleaseSessionDetails)
+	releasePINProtected.GET("/sessions/:uuid/allow", controller.AllowSession)
+	releasePINProtected.POST("/sessions/:uuid/reject", controller.RejectSession)
 
-	secure.GET("/health", func(c *gin.Context) {
+	ipProtected.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "OK")
 	}) //}
 
 	userC := users.Controller{Session: session}
-	secure.GET("", userC.SecureRoute)
+	ipProtected.GET("", userC.SecureRoute)
 
 	return app
 }
