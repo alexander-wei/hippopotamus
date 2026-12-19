@@ -240,6 +240,40 @@ func (s *adminServer) releaseSession(c *gin.Context) {
 	c.JSON(http.StatusOK, session)
 }
 
+func (s *adminServer) rejectSession(c *gin.Context) {
+	uuid, ok := sessionID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBody)
+	var request struct {
+		Reason string `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		writeError(c, http.StatusBadRequest, quarantine.ErrInvalidRejectReason.Error())
+		return
+	}
+
+	session, err := (&quarantine.Controller{Session: util.Session{Db: s.db}}).RejectQuarantinedSession(uuid, request.Reason)
+	if err != nil {
+		if errors.Is(err, quarantine.ErrInvalidRejectReason) {
+			writeError(c, http.StatusBadRequest, quarantine.ErrInvalidRejectReason.Error())
+			return
+		}
+		if errors.Is(err, quarantine.ErrSessionNotFound) || errors.Is(err, quarantine.ErrSessionNotQuarantined) {
+			writeError(c, http.StatusNotFound, "Session not found or is no longer quarantined.")
+			return
+		}
+		if errors.Is(err, quarantine.ErrSessionLoadFailure) {
+			writeError(c, http.StatusInternalServerError, "Could not load session.")
+			return
+		}
+		writeError(c, http.StatusInternalServerError, "Could not reject session.")
+		return
+	}
+	c.JSON(http.StatusOK, session)
+}
+
 func (s *adminServer) listQuarantines(c *gin.Context) {
 	options, ok := parsePageOptions(c)
 	if !ok {
