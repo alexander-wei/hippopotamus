@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -19,12 +20,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// sandboxUID is the fixed POSIX UID created by cmd/shell/Dockerfile.
-const sandboxUID = "#65532"
 const sudoExecPath = "/usr/bin/sudo"
 const setprivExecPath = "/usr/bin/setpriv"
 
-var sandboxLauncher = launchAsSandbox
+var executionLauncher = launchCommand
 
 func main() {
 	defer func() { os.Exit(1) }()
@@ -50,7 +49,7 @@ func main() {
 	}()
 	logger.Debug("Hippopotamus version", "version", util.Version)
 
-	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}, &execenv.EnvironmentVariable{}); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}, &execenv.EnvironmentVariable{}, &execenv.ExecutionConfig{}); err != nil {
 		logger.Error("Could not migrate database")
 		panic(err)
 	}
@@ -152,18 +151,35 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 		return fmt.Errorf("load configured environment variables: %w", err)
 	}
 	environment := execenv.Merge(os.Environ(), configuredEnvironment)
-	if err := sandboxLauncher(path, command, environment); err != nil {
-		return fmt.Errorf("execute command as UID %s: %w", sandboxUID, err)
+	executionConfig, err := execenv.LoadExecutionConfig(db)
+	if err != nil {
+		return fmt.Errorf("load execution settings: %w", err)
+	}
+	if err := executionLauncher(path, command, environment, executionConfig.ExecutionUID); err != nil {
+		if executionConfig.ExecutionUID == nil {
+			return fmt.Errorf("execute command as the current SSH account: %w", err)
+		}
+		return fmt.Errorf("execute command as UID %d: %w", *executionConfig.ExecutionUID, err)
 	}
 	return nil
 }
 
-// launchAsSandbox replaces the Hippo shell with a direct sudo transition to
-// the fixed sandbox UID, then sets no_new_privs before replacing setpriv with
-// the command. sudoers permits environment preservation for this command;
-// argv and environment are passed as exec data, never interpolated by a shell.
-func launchAsSandbox(path string, command util.Command, environment []string) error {
-	args := []string{sudoExecPath, "-n", "-E", "-u", sandboxUID, "--", setprivExecPath, "--no-new-privs", "--", path}
+// executionInvocation selects direct execution as the current SSH account when
+// no UID is configured. A configured UID is requested through the existing
+// constrained sudo rule; argv and environment remain exec data, never shell text.
+func executionInvocation(path string, command util.Command, executionUID *uint32) (string, []string) {
+	if executionUID == nil {
+		return path, append([]string{path}, command.CommandArgs...)
+	}
+	targetUID := "#" + strconv.FormatUint(uint64(*executionUID), 10)
+	args := []string{sudoExecPath, "-n", "-E", "-u", targetUID, "--", setprivExecPath, "--no-new-privs", "--", path}
 	args = append(args, command.CommandArgs...)
-	return syscall.Exec(sudoExecPath, args, environment)
+	return sudoExecPath, args
+}
+
+// launchCommand replaces the Hippo shell with the selected command process.
+// sudo rejects configured UIDs not covered by the image's fixed sudoers rule.
+func launchCommand(path string, command util.Command, environment []string, executionUID *uint32) error {
+	execPath, args := executionInvocation(path, command, executionUID)
+	return syscall.Exec(execPath, args, environment)
 }
