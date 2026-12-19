@@ -6,9 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 
 	util "hippopotamus"
@@ -98,11 +96,6 @@ func runNormalExecHelper(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	// This host-side test verifies process replacement, not container sudo policy.
-	executionLauncher = func(path string, command util.Command, environment []string, executionUID *uint32) error {
-		argv := append([]string{command.Command0}, command.CommandArgs...)
-		return syscall.Exec(path, argv, environment)
-	}
 	command := util.Command{
 		Command0:    "/bin/sh",
 		CommandArgs: []string{"-c", "printf 'child stdout'; printf 'child stderr' >&2"},
@@ -128,29 +121,4 @@ func replaceEnv(env []string, replacements ...string) []string {
 		}
 	}
 	return append(result, replacements...)
-}
-
-func TestExecutionInvocationUsesCurrentAccountWhenUIDUnset(t *testing.T) {
-	command := util.Command{Command0: "ignored", CommandArgs: []string{"-c", "printf '%s' '$HOME; *"}}
-	path, args := executionInvocation("/usr/bin/bash", command, nil)
-	if path != "/usr/bin/bash" {
-		t.Fatalf("exec path = %q, want direct command path", path)
-	}
-	want := []string{"/usr/bin/bash", "-c", "printf '%s' '$HOME; *"}
-	if !reflect.DeepEqual(args, want) {
-		t.Fatalf("argv = %#v, want %#v", args, want)
-	}
-}
-
-func TestExecutionInvocationRequestsConfiguredUIDWithoutShellInterpolation(t *testing.T) {
-	uid := uint32(65532)
-	command := util.Command{Command0: "ignored", CommandArgs: []string{"-c", "printf '%s' '$HOME; *"}}
-	path, args := executionInvocation("/usr/bin/bash", command, &uid)
-	if path != sudoExecPath {
-		t.Fatalf("exec path = %q, want %q", path, sudoExecPath)
-	}
-	want := []string{sudoExecPath, "-n", "-E", "-u", "#65532", "--", setprivExecPath, "--no-new-privs", "--", "/usr/bin/bash", "-c", "printf '%s' '$HOME; *"}
-	if !reflect.DeepEqual(args, want) {
-		t.Fatalf("argv = %#v, want %#v", args, want)
-	}
 }

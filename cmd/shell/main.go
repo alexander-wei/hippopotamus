@@ -23,8 +23,6 @@ import (
 const sudoExecPath = "/usr/bin/sudo"
 const setprivExecPath = "/usr/bin/setpriv"
 
-var executionLauncher = launchCommand
-
 func main() {
 	defer func() { os.Exit(1) }()
 	logger := slog.New(
@@ -155,31 +153,19 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 	if err != nil {
 		return fmt.Errorf("load execution settings: %w", err)
 	}
-	if err := executionLauncher(path, command, environment, executionConfig.ExecutionUID); err != nil {
+	execPath := path
+	args := append([]string{command.Command0}, command.CommandArgs...)
+	if executionConfig.ExecutionUID != nil {
+		targetUID := "#" + strconv.FormatUint(uint64(*executionConfig.ExecutionUID), 10)
+		execPath = sudoExecPath
+		args = []string{sudoExecPath, "-n", "-E", "-u", targetUID, "--", setprivExecPath, "--no-new-privs", "--", path}
+		args = append(args, command.CommandArgs...)
+	}
+	if err := syscall.Exec(execPath, args, environment); err != nil {
 		if executionConfig.ExecutionUID == nil {
 			return fmt.Errorf("execute command as the current SSH account: %w", err)
 		}
 		return fmt.Errorf("execute command as UID %d: %w", *executionConfig.ExecutionUID, err)
 	}
 	return nil
-}
-
-// executionInvocation selects direct execution as the current SSH account when
-// no UID is configured. A configured UID is requested through the existing
-// constrained sudo rule; argv and environment remain exec data, never shell text.
-func executionInvocation(path string, command util.Command, executionUID *uint32) (string, []string) {
-	if executionUID == nil {
-		return path, append([]string{path}, command.CommandArgs...)
-	}
-	targetUID := "#" + strconv.FormatUint(uint64(*executionUID), 10)
-	args := []string{sudoExecPath, "-n", "-E", "-u", targetUID, "--", setprivExecPath, "--no-new-privs", "--", path}
-	args = append(args, command.CommandArgs...)
-	return sudoExecPath, args
-}
-
-// launchCommand replaces the Hippo shell with the selected command process.
-// sudo rejects configured UIDs not covered by the image's fixed sudoers rule.
-func launchCommand(path string, command util.Command, environment []string, executionUID *uint32) error {
-	execPath, args := executionInvocation(path, command, executionUID)
-	return syscall.Exec(execPath, args, environment)
 }

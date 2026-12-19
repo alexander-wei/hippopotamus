@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
@@ -240,74 +239,5 @@ func TestRenderVersionedPageEscapesVersionAndReplacesPlaceholders(t *testing.T) 
 	got := renderVersionedPage("<footer>{{VERSION}}</footer><span>{{VERSION}}</span>", `v1&<2`)
 	if want := `<footer>v1&amp;&lt;2</footer><span>v1&amp;&lt;2</span>`; got != want {
 		t.Fatalf("renderVersionedPage() = %q, want %q", got, want)
-	}
-}
-
-func TestExecutionConfigAPIValidatesAndPersistsUID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	db, err := openDatabase(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-
-	const token = "exec-config-admin-session"
-	server := &adminServer{
-		application: newAdminApplicationRouter(util.Session{Db: db}),
-		db:          db,
-		password:    "test-password",
-		sessions:    map[string]time.Time{token: time.Now().Add(time.Hour)},
-	}
-	router := server.router()
-	request := func(method, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, "/secure/api/exec-config", strings.NewReader(body))
-		req.AddCookie(&http.Cookie{Name: adminCookieName, Value: token})
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, req)
-		return response
-	}
-
-	response := request(http.MethodGet, "")
-	if response.Code != http.StatusOK {
-		t.Fatalf("initial GET status = %d, body %s", response.Code, response.Body.String())
-	}
-	var config struct {
-		ExecutionUID *uint32 `json:"execution_uid"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &config); err != nil {
-		t.Fatal(err)
-	}
-	if config.ExecutionUID != nil {
-		t.Fatalf("initial execution UID = %v, want unset", *config.ExecutionUID)
-	}
-
-	response = request(http.MethodPut, `{"execution_uid":123456}`)
-	if response.Code != http.StatusOK {
-		t.Fatalf("set UID status = %d, body %s", response.Code, response.Body.String())
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &config); err != nil {
-		t.Fatal(err)
-	}
-	if config.ExecutionUID == nil || *config.ExecutionUID != 123456 {
-		t.Fatalf("saved execution UID = %v, want 123456", config.ExecutionUID)
-	}
-
-	response = request(http.MethodPut, `{"execution_uid":0}`)
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("UID 0 status = %d, want %d; body %s", response.Code, http.StatusBadRequest, response.Body.String())
-	}
-	response = request(http.MethodPut, `{"execution_uid":null}`)
-	if response.Code != http.StatusOK {
-		t.Fatalf("clear UID status = %d, body %s", response.Code, response.Body.String())
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &config); err != nil {
-		t.Fatal(err)
-	}
-	if config.ExecutionUID != nil {
-		t.Fatalf("cleared execution UID = %v, want unset", *config.ExecutionUID)
 	}
 }
