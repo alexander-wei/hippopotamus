@@ -242,6 +242,28 @@ fi
 
 mark_stage launch
 umask 0007
-setpriv --regid "$db_gid" --clear-groups -- /opt/go_build_hippopotamus_cmd_admin --admin-password "$ADMIN_PASSWORD" --listen "${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}" &
+
+# The admin service runs as the configured SSH_USER (commonly "hippo"), not
+# UID 0. Keep only the DB/workspace supplementary groups and NET_BIND_SERVICE
+# needed to bind below ip_unprivileged_port_start. Compose must retain this
+# capability in the container bounding set; sandbox commands never receive it.
+admin_supplementary_groups=()
+if [[ "$db_gid" != "$ssh_gid" ]]; then
+    admin_supplementary_groups+=("$db_gid")
+fi
+if [[ "$sandbox_gid" != "$ssh_gid" ]]; then
+    admin_supplementary_groups+=("$sandbox_gid")
+fi
+((${#admin_supplementary_groups[@]} > 0)) || fail
+admin_groups="$(IFS=,; printf '%s' "${admin_supplementary_groups[*]}")"
+setpriv --list-caps | grep -Fxq net_bind_service || fail
+admin_drop_caps="$(setpriv --list-caps | awk '$0 != "net_bind_service" { if (seen++) printf ","; printf "-%s", $0 }')"
+[[ -n "$admin_drop_caps" ]] || fail
+
+setpriv --reuid "$ssh_uid" --regid "$ssh_gid" --groups "$admin_groups" \
+    --bounding-set="$admin_drop_caps" --inh-caps=-all,+net_bind_service \
+    --ambient-caps=-all,+net_bind_service -- \
+    /opt/go_build_hippopotamus_cmd_admin --admin-password "$ADMIN_PASSWORD" \
+    --listen "${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}" &
 
 exec "$@"
