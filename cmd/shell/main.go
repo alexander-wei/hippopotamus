@@ -28,10 +28,6 @@ var sandboxLauncher = launchAsSandbox
 
 func main() {
 	defer func() { os.Exit(1) }()
-	// SQLite sidecars must remain writable by the SSH account through the
-	// database group, while the dedicated command account has no such group.
-	syscall.Umask(0007)
-
 	logger := slog.New(
 		slog.NewTextHandler(
 			os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug},
