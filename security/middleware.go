@@ -10,9 +10,9 @@ import (
 	"golang.org/x/time/rate"
 )
 
-const maxTrackedClients = 10000
+const maxTrackedKeys = 10000
 
-// Config controls the per-client-IP request and authentication-failure limits.
+// Config controls request and authentication-failure limits for each key.
 type Config struct {
 	RequestsPerSecond float64
 	Burst             int
@@ -22,7 +22,7 @@ type Config struct {
 }
 
 // DefaultConfig allows five immediate requests, then one request per second.
-// An IP is locked out for 15 minutes after more than five failed requests
+// A key is locked out for 15 minutes after more than five failed requests
 // within a 15-minute window.
 func DefaultConfig() Config {
 	return Config{
@@ -34,18 +34,18 @@ func DefaultConfig() Config {
 	}
 }
 
-type clientState struct {
+type keyState struct {
 	limiter    *rate.Limiter
 	failures   []time.Time
 	lockedTill time.Time
 	lastSeen   time.Time
 }
 
-// Protection tracks independent rate and failure limits by client IP.
+// Protection tracks independent rate and failure limits by key.
 type Protection struct {
 	mu          sync.Mutex
 	config      Config
-	clients     map[string]*clientState
+	states      map[string]*keyState
 	nextCleanup time.Time
 }
 
@@ -68,15 +68,28 @@ func NewProtection(config Config) *Protection {
 	if config.LockoutDuration <= 0 {
 		config.LockoutDuration = defaults.LockoutDuration
 	}
-	return &Protection{config: config, clients: make(map[string]*clientState)}
+	return &Protection{config: config, states: make(map[string]*keyState)}
 }
 
-// Middleware rate-limits requests and rejects IPs locked out by repeated 401
-// responses. Successful 2xx responses clear that IP's failure history.
+// Middleware rate-limits by client IP and rejects IPs locked out by repeated
+// 401 responses. Successful 2xx responses clear that IP's failure history.
 func (p *Protection) Middleware() gin.HandlerFunc {
+	return p.MiddlewareWithKey(func(c *gin.Context) string {
+		return "ip:" + c.ClientIP()
+	})
+}
+
+// MiddlewareWithKey rate-limits requests and rejects keys locked out by
+// repeated 401 responses. Successful 2xx responses clear that key's failure
+// history. Callers sharing one Protection should namespace their keys.
+func (p *Protection) MiddlewareWithKey(keyForRequest func(*gin.Context) string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		clientIP := c.ClientIP()
-		if !p.allow(clientIP, time.Now()) {
+		key := keyForRequest(c)
+		if key == "" {
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
+		if !p.allow(key, time.Now()) {
 			c.AbortWithStatus(http.StatusTooManyRequests)
 			return
 		}
@@ -84,25 +97,25 @@ func (p *Protection) Middleware() gin.HandlerFunc {
 		c.Next()
 		switch status := c.Writer.Status(); {
 		case status == http.StatusUnauthorized:
-			p.recordFailure(clientIP, time.Now())
+			p.recordFailure(key, time.Now())
 		case status >= http.StatusOK && status < http.StatusMultipleChoices:
-			p.clearFailures(clientIP, time.Now())
+			p.clearFailures(key, time.Now())
 		}
 	}
 }
 
-func (p *Protection) allow(clientIP string, now time.Time) bool {
+func (p *Protection) allow(key string, now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.cleanup(now)
 
-	state := p.clients[clientIP]
+	state := p.states[key]
 	if state == nil {
-		if len(p.clients) >= maxTrackedClients {
+		if len(p.states) >= maxTrackedKeys {
 			return false
 		}
-		state = &clientState{limiter: rate.NewLimiter(rate.Limit(p.config.RequestsPerSecond), p.config.Burst)}
-		p.clients[clientIP] = state
+		state = &keyState{limiter: rate.NewLimiter(rate.Limit(p.config.RequestsPerSecond), p.config.Burst)}
+		p.states[key] = state
 	}
 	state.lastSeen = now
 	if state.lockedTill.After(now) {
@@ -115,10 +128,10 @@ func (p *Protection) allow(clientIP string, now time.Time) bool {
 	return state.limiter.Allow()
 }
 
-func (p *Protection) recordFailure(clientIP string, now time.Time) {
+func (p *Protection) recordFailure(key string, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	state := p.clients[clientIP]
+	state := p.states[key]
 	if state == nil {
 		return
 	}
@@ -136,10 +149,10 @@ func (p *Protection) recordFailure(clientIP string, now time.Time) {
 	}
 }
 
-func (p *Protection) clearFailures(clientIP string, now time.Time) {
+func (p *Protection) clearFailures(key string, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if state := p.clients[clientIP]; state != nil {
+	if state := p.states[key]; state != nil {
 		state.failures = nil
 		state.lastSeen = now
 	}
@@ -154,9 +167,9 @@ func (p *Protection) cleanup(now time.Time) {
 		retention = p.config.LockoutDuration
 	}
 	cutoff := now.Add(-retention)
-	for clientIP, state := range p.clients {
+	for key, state := range p.states {
 		if state.lastSeen.Before(cutoff) && !state.lockedTill.After(now) {
-			delete(p.clients, clientIP)
+			delete(p.states, key)
 		}
 	}
 	p.nextCleanup = now.Add(time.Minute)
