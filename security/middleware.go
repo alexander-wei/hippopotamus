@@ -79,8 +79,9 @@ func (p *Protection) Middleware() gin.HandlerFunc {
 	})
 }
 
-// MiddlewareWithKey rate-limits requests and rejects keys locked out by
-// repeated 401 responses. Successful 2xx responses clear that key's failure
+// MiddlewareWithKey rate-limits and tracks failures under the caller-selected
+// identity key (for example, a client IP or stable target/session ID, never a
+// submitted secret). Successful 2xx responses clear that key's failure
 // history. Callers sharing one Protection should namespace their keys.
 func (p *Protection) MiddlewareWithKey(keyForRequest func(*gin.Context) string) gin.HandlerFunc {
 	return func(c *gin.Context) {

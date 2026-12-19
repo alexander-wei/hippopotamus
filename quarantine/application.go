@@ -55,7 +55,8 @@ func newApplicationRouter(controller Controller, session util.Session) *gin.Engi
 	protection := security.NewProtection(security.DefaultConfig())
 	secure := app.Group("/secure", noStore())
 	ipProtected := secure.Group("", protection.Middleware(), users.TotpMiddleware(session.Db))
-	// Release PIN attempts share protection state by session UUID, not client IP.
+	// Release PIN attempts key by the quarantined target's stable session UUID,
+	// not the source client IP or the secret PIN itself.
 	releasePINProtected := secure.Group("", protection.MiddlewareWithKey(func(c *gin.Context) string {
 		return "quarantine-release-session:" + strings.ToLower(c.Param("uuid"))
 	}), users.TotpMiddleware(session.Db))
