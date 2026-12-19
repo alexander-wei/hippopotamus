@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"hippopotamus/quarantine"
@@ -51,28 +53,78 @@ func (s *adminServer) previewQuarantineWebhook(c *gin.Context) {
 		return
 	}
 	sessionUUID := latest.Session.Uuid
-	message, err := quarantine.RenderQuarantineWebhookMessage(request.MessageTemplate, sessionUUID)
+	adminIPAddress := adminAppIPAddress(s.listenerAddr, c.Request)
+	message, err := quarantine.RenderQuarantineWebhookMessageForPreview(request.MessageTemplate, sessionUUID, adminIPAddress)
 	if err != nil {
 		writeError(c, http.StatusBadRequest, "Message template must use valid Go template syntax.")
 		return
 	}
 	event := quarantineWebhookPreviewEvent{
 		Event: "session.quarantined", OccurredAt: time.Now().UTC(),
-		SessionID: sessionUUID, Msg: message,
+		SessionID: sessionUUID, Msg: message, IPAddress: adminIPAddress,
 	}
 	body, err := json.MarshalIndent(event, "", "  ")
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, "Could not render the webhook preview.")
 		return
 	}
-	unavailable := []string{"ServerDetails", "ServerAddress", "IPAddress", "UserIPAddress"}
-	source := "No quarantined session is available; SessionID and session-based values are unavailable."
+	unavailable := []string{"ServerDetails", "ServerAddress", "UserIPAddress", "ReleasePort"}
+	adminIPSource := "The preview uses the admin app listener IP for IPAddress (not the browser client's IP)."
+	if adminIPAddress == "" {
+		unavailable = append(unavailable, "IPAddress")
+		adminIPSource = "The admin app IP could not be resolved for this preview."
+	}
+	source := "No quarantined session is available; SessionID and session-based values are unavailable. " + adminIPSource + " ReleasePort is unavailable until a quarantined application's release listener is bound."
 	if sessionUUID != "" {
-		source = "Uses the most recent quarantined session (" + sessionUUID + ") for session-based values."
+		source = "Uses the most recent quarantined session (" + sessionUUID + ") for session-based values. " + adminIPSource + " ReleasePort is unavailable until a quarantined application's release listener is bound."
 	} else {
 		unavailable = append(unavailable, "ReleaseURL", "Session")
 	}
 	c.JSON(http.StatusOK, gin.H{"body": json.RawMessage(body), "source": source, "unavailable_values": unavailable})
+}
+
+func adminAppIPAddress(listenerAddr net.Addr, request *http.Request) string {
+	if address, ok := listenerAddr.(*net.TCPAddr); ok {
+		if !address.IP.IsUnspecified() {
+			return address.IP.String()
+		}
+		if ip := firstAdminAppInterfaceIP(); ip != "" {
+			return ip
+		}
+	}
+	// Tests and embedded handlers may not have a listener address. In that case,
+	// accept only a literal host IP; never mistake the browser's RemoteAddr for
+	// the admin app address.
+	host := request.Host
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	} else {
+		host = strings.Trim(host, "[]")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
+func firstAdminAppInterfaceIP() string {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, address := range addresses {
+		ip, _, err := net.ParseCIDR(address.String())
+		if err == nil && ip.To4() != nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+			return ip.String()
+		}
+	}
+	for _, address := range addresses {
+		ip, _, err := net.ParseCIDR(address.String())
+		if err == nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+			return ip.String()
+		}
+	}
+	return ""
 }
 
 func (s *adminServer) listQuarantineWebhookConfigs(c *gin.Context) {

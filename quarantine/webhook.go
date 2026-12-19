@@ -27,11 +27,11 @@ const (
 
 var pendingQuarantineWebhookDeliveries sync.WaitGroup
 
-func startQuarantineWebhookDelivery(session util.Session, record *SessionModel) {
+func startQuarantineWebhookDelivery(session util.Session, record *SessionModel, releasePort int) {
 	pendingQuarantineWebhookDeliveries.Add(1)
 	go func() {
 		defer pendingQuarantineWebhookDeliveries.Done()
-		sendQuarantineWebhook(session, record)
+		sendQuarantineWebhookWithReleasePort(session, record, releasePort)
 	}()
 }
 
@@ -53,6 +53,10 @@ type quarantineWebhookEvent struct {
 }
 
 func sendQuarantineWebhook(session util.Session, record *SessionModel) {
+	sendQuarantineWebhookWithReleasePort(session, record, 0)
+}
+
+func sendQuarantineWebhookWithReleasePort(session util.Session, record *SessionModel, releasePort int) {
 	logger := session.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -79,7 +83,7 @@ func sendQuarantineWebhook(session util.Session, record *SessionModel) {
 	}
 	for _, config := range configs {
 		started := time.Now()
-		message, err := RenderQuarantineWebhookMessage(config.MessageTemplate, record.Uuid)
+		message, err := renderQuarantineWebhookMessageWithReleasePort(config.MessageTemplate, record.Uuid, releasePort)
 		if err != nil {
 			logger.Error("Could not render quarantine webhook message", "webhook_id", config.ID, "outcome", "template_error", "duration_ms", time.Since(started).Milliseconds())
 			continue
@@ -132,20 +136,36 @@ func quarantineWebhookHTTPClient() (*http.Client, error) {
 	return &http.Client{Timeout: quarantineWebhookRequestTimeout, Transport: transport}, nil
 }
 
-// RenderQuarantineWebhookMessage renders a configured template with the values
-// available to quarantine webhook delivery.
+// RenderQuarantineWebhookMessage renders a configured template with the session
+// values available outside a quarantined application's release-listener context.
 func RenderQuarantineWebhookMessage(messageTemplate, sessionUUID string) (string, error) {
+	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, "", "")
+}
+
+// RenderQuarantineWebhookMessageForPreview renders a webhook message with the
+// admin application's IP address as the preview context. A preview has no
+// quarantined application's release listener, so ReleasePort is unavailable.
+func RenderQuarantineWebhookMessageForPreview(messageTemplate, sessionUUID, adminIPAddress string) (string, error) {
+	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, "", adminIPAddress)
+}
+
+func renderQuarantineWebhookMessageWithReleasePort(messageTemplate, sessionUUID string, releasePort int) (string, error) {
+	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, releasePort, "")
+}
+
+func renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID string, releasePort any, ipAddress string) (string, error) {
 	tmpl, err := template.New("quarantine message").Option("missingkey=zero").Parse(messageTemplate)
 	if err != nil {
 		return "", err
 	}
-	values := map[string]string{
+	values := map[string]any{
 		"ReleaseURL":    "",
 		"Session":       sessionUUID,
 		"ServerDetails": "",
 		"ServerAddress": "",
-		"IPAddress":     "",
+		"IPAddress":     ipAddress,
 		"UserIPAddress": "",
+		"ReleasePort":   releasePort,
 	}
 	if sessionUUID != "" {
 		values["ReleaseURL"] = "/sessions/" + url.PathEscape(sessionUUID) + "/release"
@@ -158,7 +178,7 @@ func RenderQuarantineWebhookMessage(messageTemplate, sessionUUID string) (string
 }
 
 func renderQuarantineWebhookMessage(messageTemplate string, record *SessionModel) (string, error) {
-	return RenderQuarantineWebhookMessage(messageTemplate, record.Uuid)
+	return renderQuarantineWebhookMessageWithReleasePort(messageTemplate, record.Uuid, 0)
 }
 
 // webhookDeliveryErrorCategory returns a useful, non-sensitive error category.

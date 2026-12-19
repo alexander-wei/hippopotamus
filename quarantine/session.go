@@ -68,7 +68,6 @@ func NewSessionUoW(session *util.Session, command util.Command) (*SessionModel, 
 			}
 			return nil, fmt.Errorf("persist quarantine: %w", err)
 		}
-		startQuarantineWebhookDelivery(*session, record)
 	}
 	return record, nil
 }
