@@ -34,12 +34,13 @@ The supported values are:
 | Value | Meaning |
 | --- | --- |
 | `{{.ReleaseURL}}` | Relative release-flow path for the session, such as `/sessions/<uuid>/release`. |
+| `{{.ReleasePort}}` | Numeric port selected by the quarantined application's release listener for that session. It is the successfully bound port, not the configured range's start or the admin listener port. |
 | `{{.Session}}` | The session UUID. |
 | `{{.ServerDetails}}` | Server details, when available. |
 | `{{.ServerAddress}}` | Server address, when available. |
 | `{{.IPAddress}}` | IP address, when available. |
 | `{{.UserIPAddress}}` | User IP address, when available. |
 
-Unavailable values, including the server and IP values not present in the quarantine event context, render as empty strings. Unknown map keys also render as empty strings. A missing `message_template` on an existing configuration is treated as an empty template, so it produces `"msg": ""`; an empty template explicitly saved has the same result. Template values are rendered as text and then encoded by Go's JSON encoder, so quotes, backslashes, and newlines in the rendered message are escaped safely in the JSON request.
+Unavailable values, including the server and IP values not present in the quarantine event context, render as empty strings. Unknown map keys also render as empty strings. The authenticated admin editor preview has no quarantined application's release listener, so `{{.ReleasePort}}` is marked unavailable there and rendered empty; the preview's `{{.IPAddress}}` uses the admin app listener IP (not the browser client's IP) and is explicitly identified as admin-app context. Neither preview value is substituted for the actual release listener port in a delivered webhook. A missing `message_template` on an existing configuration is treated as an empty template, so it produces `"msg": ""`; an empty template explicitly saved has the same result. Template values are rendered as text and then encoded by Go's JSON encoder, so quotes, backslashes, and newlines in the rendered message are escaped safely in the JSON request.
 
 The authenticated `/secure/api/quarantine-webhooks` API accepts and returns `message_template` alongside each destination's endpoint and headers. Include it when creating or updating a configuration. For compatibility with existing API clients, omitting it on `PUT` preserves the destination's saved template; omitting it on `POST` creates an empty template. Templates with invalid Go template syntax are rejected when saved.

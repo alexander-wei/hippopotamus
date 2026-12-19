@@ -64,6 +64,7 @@ type adminServer struct {
 	application             *gin.Engine
 	enrollment              *gin.Engine
 	db                      *gorm.DB
+	listenerAddr            net.Addr
 	password                string
 	sessionExportBufferSize int
 	sessionsMu              sync.Mutex
@@ -145,7 +146,7 @@ func run(args []string) error {
 	slog.Default().Debug("Hippopotamus version", "version", util.Version)
 	session := util.Session{Db: db, Logger: slog.Default()}
 	application := newAdminApplicationRouter(session)
-	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, password: options.adminPassword, sessionExportBufferSize: options.sessionExportBufferSize}
+	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, listenerAddr: listener.Addr(), password: options.adminPassword, sessionExportBufferSize: options.sessionExportBufferSize}
 	router := server.router()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

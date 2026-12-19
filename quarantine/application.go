@@ -102,6 +102,12 @@ func (this *Poller) Main(sessionModel *SessionModel) error {
 		return fmt.Errorf("start quarantiner listener: %w", err)
 	}
 	this.Server.Addr = ln.Addr().String()
+	listenerAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = ln.Close()
+		return fmt.Errorf("quarantiner listener address %T is not TCP", ln.Addr())
+	}
+	startQuarantineWebhookDelivery(this.Session, sessionModel, listenerAddr.Port)
 	go func() {
 		if err := tlsconfig.Serve(this.Server, ln, tlsConfig); err != nil {
 			this.Logger.Info(fmt.Sprintf("%#v", err))
