@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	util "hippopotamus"
 	"hippopotamus/execenv"
@@ -77,6 +78,14 @@ func commandString(command string) util.Command {
 	return util.Command{Command0: "bash", CommandArgs: []string{"-i", "-c", command}}
 }
 
+func rejectIfStillQuarantined(session util.Session, sessionUUID string) error {
+	_, err := (&quarantine.Controller{Session: session}).RejectQuarantinedSession(sessionUUID, "Session exited while still quarantined.")
+	if errors.Is(err, quarantine.ErrSessionNotQuarantined) {
+		return nil
+	}
+	return err
+}
+
 func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, quarantineRepository quarantine.QuarantineRepository) error {
 	defer quarantine.WaitForQuarantineWebhookDeliveries()
 
@@ -97,20 +106,26 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 	if len(quarantines) > 0 {
 		listenPorts, err := quarantine.ListenPortRangeFromEnv()
 		if err != nil {
+			if rejectErr := rejectIfStillQuarantined(session, sessionModel.Uuid); rejectErr != nil {
+				return fmt.Errorf("invalid quarantiner listen-port range: %v; could not reject session: %w", err, rejectErr)
+			}
 			return fmt.Errorf("invalid quarantiner listen-port range: %w", err)
 		}
 		poller := quarantine.NewPollerWithPortRange(quarantine.Controller{Session: session}, session, listenPorts)
-		if err := poller.Main(sessionModel); err != nil {
-			return fmt.Errorf("quarantiner stopped: %w", err)
-		}
+		pollerErr := poller.Main(sessionModel)
 
 		quarantines, err = quarantineRepository.LookupSession(sessionModel.Uuid)
 		if err != nil {
-			return fmt.Errorf("check command quarantine after authorization: %w", err)
+			return fmt.Errorf("check command quarantine after waiting: %w", err)
 		}
 		if len(quarantines) > 0 {
 			logger.Info("Session is still quarantined. Exiting now.")
-			return nil
+			if rejectErr := rejectIfStillQuarantined(session, sessionModel.Uuid); rejectErr != nil {
+				return fmt.Errorf("reject session that exited while quarantined: %w", rejectErr)
+			}
+		}
+		if pollerErr != nil {
+			return fmt.Errorf("quarantiner stopped: %w", pollerErr)
 		}
 		if err := db.Where("uuid = ?", sessionModel.Uuid).First(sessionModel).Error; err != nil {
 			return fmt.Errorf("reload session after quarantine: %w", err)

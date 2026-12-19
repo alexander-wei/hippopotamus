@@ -293,6 +293,7 @@ func (s *adminServer) router() *gin.Engine {
 	secure.GET("/api/sessions/:uuid", s.getSession)
 	secure.PUT("/api/sessions/:uuid/tags", s.updateSessionTags)
 	secure.POST("/api/sessions/:uuid/release", s.releaseSession)
+	secure.POST("/api/sessions/:uuid/reject", s.rejectSession)
 	secure.GET("/api/quarantines", s.listQuarantines)
 	secure.GET("/api/quarantines/:id", s.getQuarantine)
 	secure.PUT("/api/quarantines/:id/tags", s.updateQuarantineTags)

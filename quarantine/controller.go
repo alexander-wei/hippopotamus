@@ -70,7 +70,11 @@ func (this *Controller) RejectQuarantinedSession(sessionUUID, reason string) (*S
 			return fmt.Errorf("%w: %v", ErrSessionRejectFailure, err)
 		}
 
-		if err := tx.Model(&session).Update("rejection_reason", reason).Error; err != nil {
+		if err := session.Tags.Set("status", "rejected"); err != nil {
+			return fmt.Errorf("%w: %v", ErrSessionRejectFailure, err)
+		}
+		session.RejectionReason = reason
+		if err := tx.Model(&session).Select("RejectionReason", "Tags").Updates(&session).Error; err != nil {
 			return fmt.Errorf("%w: %v", ErrSessionRejectFailure, err)
 		}
 		result := tx.Where("session_id = ?", session.ID).Delete(&QuarantineModel{})
@@ -80,7 +84,6 @@ func (this *Controller) RejectQuarantinedSession(sessionUUID, reason string) (*S
 		if result.RowsAffected == 0 {
 			return ErrSessionNotQuarantined
 		}
-		session.RejectionReason = reason
 		return nil
 	})
 	if err != nil {
