@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	util "hippopotamus"
@@ -95,6 +96,12 @@ func runNormalExecHelper(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	// This existing process-replacement test runs outside the container and
+	// verifies stream preservation, not the sudo/seccomp runtime integration.
+	sandboxLauncher = func(path string, command util.Command, environment []string) error {
+		argv := append([]string{command.Command0}, command.CommandArgs...)
+		return syscall.Exec(path, argv, environment)
+	}
 	command := util.Command{
 		Command0:    "/bin/sh",
 		CommandArgs: []string{"-c", "printf 'child stdout'; printf 'child stderr' >&2"},

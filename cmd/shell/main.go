@@ -9,19 +9,29 @@ import (
 	"hippopotamus/internal/tlsconfig"
 	"hippopotamus/quarantine"
 	"hippopotamus/users"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
+const sandboxAccount = "hippo-command"
+const sandboxExecPath = "/opt/go_build_hippopotamus_cmd_sandbox"
+const sudoExecPath = "/usr/bin/sudo"
+
+var sandboxLauncher = launchAsSandbox
+
 func main() {
 	defer func() { os.Exit(1) }()
+	// SQLite sidecars must remain writable by the SSH account through the
+	// database group, while the dedicated command account has no such group.
+	syscall.Umask(0007)
 
 	logger := slog.New(
 		slog.NewTextHandler(
@@ -147,8 +157,48 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 		return fmt.Errorf("load configured environment variables: %w", err)
 	}
 	environment := execenv.Merge(os.Environ(), configuredEnvironment)
-	if err := syscall.Exec(path, slices.Concat([]string{command.Command0}, command.CommandArgs), environment); err != nil {
-		return fmt.Errorf("execute command: %w", err)
+	if err := sandboxLauncher(path, command, environment); err != nil {
+		return fmt.Errorf("execute command as %s: %w", sandboxAccount, err)
 	}
 	return nil
+}
+
+// launchAsSandbox replaces the Hippo shell process with sudo, which is
+// constrained by sudoers to run only the sandbox helper as the dedicated
+// non-login account. The merged environment crosses the privilege boundary in
+// an inherited anonymous file descriptor, not command-line text or shell input.
+func launchAsSandbox(path string, command util.Command, environment []string) error {
+	envFD, err := unix.MemfdCreate("hippopotamus-command-environment", 0)
+	if err != nil {
+		return fmt.Errorf("create environment memfd: %w", err)
+	}
+	envFile := os.NewFile(uintptr(envFD), "hippopotamus-command-environment")
+	if envFile == nil {
+		_ = unix.Close(envFD)
+		return fmt.Errorf("wrap environment memfd")
+	}
+	defer envFile.Close()
+	for _, entry := range environment {
+		if strings.IndexByte(entry, 0) >= 0 {
+			return fmt.Errorf("environment entry contains NUL")
+		}
+		if _, err := io.WriteString(envFile, entry+"\x00"); err != nil {
+			return fmt.Errorf("write environment memfd: %w", err)
+		}
+	}
+	if _, err := envFile.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind environment memfd: %w", err)
+	}
+	if envFD != 3 {
+		if err := unix.Dup3(envFD, 3, 0); err != nil {
+			return fmt.Errorf("pass environment memfd: %w", err)
+		}
+	}
+
+	helperArgs := []string{"--", path, command.Command0}
+	helperArgs = append(helperArgs, command.CommandArgs...)
+	sudoArgs := []string{"-n", "-C", "4", "-u", sandboxAccount, "--", sandboxExecPath}
+	sudoArgs = append(sudoArgs, helperArgs...)
+	sudoEnvironment := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+	return syscall.Exec(sudoExecPath, append([]string{sudoExecPath}, sudoArgs...), sudoEnvironment)
 }

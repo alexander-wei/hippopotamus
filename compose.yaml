@@ -14,11 +14,19 @@ services:
       HIPPO_TLS_KEY: ${HIPPO_TLS_KEY:-}
       HIPPO_WEBHOOK_SKIP_TLS_VERIFY: ${HIPPO_WEBHOOK_SKIP_TLS_VERIFY:-true}
       SSH_SUDO: ${SSH_SUDO:-false}
+      SSH_USE_HIPPO_SHELL: ${SSH_USE_HIPPO_SHELL:-true}
+      SQLITE_DB_PATH: ${SQLITE_DB_PATH:-/var/lib/hippopotamus/hippopotamus.db}
     secrets:
       - ssh_password
       - ssh_authorized_keys
     networks:
       - hippopotamus
+    cap_add:
+      - NET_BIND_SERVICE
+    sysctls:
+      # 65535 is Linux's maximum; 65536 is invalid. The sandbox helper
+      # separately denies bind(2), including for port 65535.
+      net.ipv4.ip_unprivileged_port_start: "65535"
     ports:
       - "2222:22/tcp"
       - "127.0.0.1:8081:8081/tcp"

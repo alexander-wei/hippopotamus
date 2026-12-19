@@ -7,7 +7,8 @@ RUN go mod download
 COPY . .
 RUN mkdir -p /out && \
     CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_shell ./cmd/shell && \
-    CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_admin ./cmd/admin
+    CGO_ENABLED=1 go build -ldflags "-X hippopotamus.Version=${HIPPO_VERSION}" -o /out/go_build_hippopotamus_cmd_admin ./cmd/admin && \
+    CGO_ENABLED=0 go build -o /out/go_build_hippopotamus_cmd_sandbox ./cmd/sandbox
 
 FROM --platform=$TARGETPLATFORM ubuntu:24.04 AS runtime
 
@@ -33,6 +34,7 @@ RUN apt-get update && \
     openssl \
     login \
     sudo \
+    util-linux \
     git && \
     update-ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
@@ -42,6 +44,7 @@ RUN apt-get update && \
 
 COPY --from=builder /out/go_build_hippopotamus_cmd_shell /opt/
 COPY --from=builder /out/go_build_hippopotamus_cmd_admin /opt/
+COPY --from=builder /out/go_build_hippopotamus_cmd_sandbox /opt/
 COPY ./entrypoint.sh /opt/
 
 # Create the SSH account and install runtime credentials only when the container starts.
