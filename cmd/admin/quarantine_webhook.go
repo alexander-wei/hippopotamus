@@ -53,8 +53,9 @@ func (s *adminServer) previewQuarantineWebhook(c *gin.Context) {
 		return
 	}
 	sessionUUID := latest.Session.Uuid
+	commandLine := strings.Join(append([]string{latest.Session.Command0}, latest.Session.CommandArgs...), " ")
 	adminIPAddress := adminAppIPAddress(s.listenerAddr, c.Request)
-	message, err := quarantine.RenderQuarantineWebhookMessageForPreview(request.MessageTemplate, sessionUUID, adminIPAddress)
+	message, err := quarantine.RenderQuarantineWebhookMessageForPreview(request.MessageTemplate, sessionUUID, commandLine, adminIPAddress)
 	if err != nil {
 		writeError(c, http.StatusBadRequest, "Message template must use valid Go template syntax.")
 		return
@@ -74,9 +75,14 @@ func (s *adminServer) previewQuarantineWebhook(c *gin.Context) {
 		unavailable = append(unavailable, "IPAddress")
 		adminIPSource = "The admin app IP could not be resolved for this preview."
 	}
-	source := "No quarantined session is available; SessionID and session-based values are unavailable. " + adminIPSource + " ReleasePort is unavailable until a quarantined application's release listener is bound."
+	commandSource := "The preview uses the most recent quarantined session's command line for Cmd."
+	if commandLine == "" {
+		unavailable = append(unavailable, "Cmd")
+		commandSource = "No recorded command line is available for Cmd in this preview."
+	}
+	source := "No quarantined session is available; SessionID and session-based values are unavailable. " + adminIPSource + " ReleasePort is unavailable until a quarantined application's release listener is bound. " + commandSource
 	if sessionUUID != "" {
-		source = "Uses the most recent quarantined session (" + sessionUUID + ") for session-based values. " + adminIPSource + " ReleasePort is unavailable until a quarantined application's release listener is bound."
+		source = "Uses the most recent quarantined session (" + sessionUUID + ") for session-based values. " + adminIPSource + " ReleasePort is unavailable until a quarantined application's release listener is bound. " + commandSource
 	} else {
 		unavailable = append(unavailable, "ReleaseURL", "Session")
 	}

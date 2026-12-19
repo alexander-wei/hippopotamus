@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"text/template"
 	"time"
@@ -83,7 +84,8 @@ func sendQuarantineWebhookWithReleasePort(session util.Session, record *SessionM
 	}
 	for _, config := range configs {
 		started := time.Now()
-		message, err := renderQuarantineWebhookMessageWithReleasePort(config.MessageTemplate, record.Uuid, releasePort)
+		commandLine := strings.Join(append([]string{record.Command0}, record.CommandArgs...), " ")
+		message, err := renderQuarantineWebhookMessageWithReleasePort(config.MessageTemplate, record.Uuid, commandLine, releasePort)
 		if err != nil {
 			logger.Error("Could not render quarantine webhook message", "webhook_id", config.ID, "outcome", "template_error", "duration_ms", time.Since(started).Milliseconds())
 			continue
@@ -139,21 +141,22 @@ func quarantineWebhookHTTPClient() (*http.Client, error) {
 // RenderQuarantineWebhookMessage renders a configured template with the session
 // values available outside a quarantined application's release-listener context.
 func RenderQuarantineWebhookMessage(messageTemplate, sessionUUID string) (string, error) {
-	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, "", "")
+	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, "", "", "")
 }
 
 // RenderQuarantineWebhookMessageForPreview renders a webhook message with the
-// admin application's IP address as the preview context. A preview has no
-// quarantined application's release listener, so ReleasePort is unavailable.
-func RenderQuarantineWebhookMessageForPreview(messageTemplate, sessionUUID, adminIPAddress string) (string, error) {
-	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, "", adminIPAddress)
+// command line and admin application's IP address as the preview context. A
+// preview has no quarantined application's release listener, so ReleasePort is
+// unavailable.
+func RenderQuarantineWebhookMessageForPreview(messageTemplate, sessionUUID, commandLine, adminIPAddress string) (string, error) {
+	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, commandLine, "", adminIPAddress)
 }
 
-func renderQuarantineWebhookMessageWithReleasePort(messageTemplate, sessionUUID string, releasePort int) (string, error) {
-	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, releasePort, "")
+func renderQuarantineWebhookMessageWithReleasePort(messageTemplate, sessionUUID, commandLine string, releasePort int) (string, error) {
+	return renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, commandLine, releasePort, "")
 }
 
-func renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID string, releasePort any, ipAddress string) (string, error) {
+func renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID, commandLine string, releasePort any, ipAddress string) (string, error) {
 	tmpl, err := template.New("quarantine message").Option("missingkey=zero").Parse(messageTemplate)
 	if err != nil {
 		return "", err
@@ -166,6 +169,7 @@ func renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID strin
 		"IPAddress":     ipAddress,
 		"UserIPAddress": "",
 		"ReleasePort":   releasePort,
+		"Cmd":           commandLine,
 	}
 	if sessionUUID != "" {
 		values["ReleaseURL"] = "/sessions/" + url.PathEscape(sessionUUID) + "/release"
@@ -178,7 +182,8 @@ func renderQuarantineWebhookMessageWithValues(messageTemplate, sessionUUID strin
 }
 
 func renderQuarantineWebhookMessage(messageTemplate string, record *SessionModel) (string, error) {
-	return renderQuarantineWebhookMessageWithReleasePort(messageTemplate, record.Uuid, 0)
+	commandLine := strings.Join(append([]string{record.Command0}, record.CommandArgs...), " ")
+	return renderQuarantineWebhookMessageWithReleasePort(messageTemplate, record.Uuid, commandLine, 0)
 }
 
 // webhookDeliveryErrorCategory returns a useful, non-sensitive error category.
