@@ -30,7 +30,7 @@ Session {{.Session}} was quarantined. Release: {{.ReleaseURL}}
 Command: {{printf "%.30s" .Cmd}}
 ```
 
-Use the standard `printf` precision form to truncate a string (the example limits the displayed command to 30 bytes); there is no custom template truncation syntax.
+Use the standard `printf` precision form to truncate a string (the example limits the displayed command to 30 Unicode code points (runes), not bytes); there is no custom template truncation syntax.
 
 The supported values are:
 
