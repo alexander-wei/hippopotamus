@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -53,23 +52,6 @@ func Prepare(home, databasePath string, targetUID uint32) error {
 		// Never ACL the SSH account's ordinary home; it contains the default
 		// database and private SSH material.
 		return nil
-	}
-	resolvedWorkspace, err := filepath.EvalSymlinks(workspace)
-	if err != nil {
-		return fmt.Errorf("resolve workspace HOME symlinks: %w", err)
-	}
-	if filepath.Clean(resolvedWorkspace) != workspace {
-		return errors.New("workspace HOME must not contain symlink components")
-	}
-	info, err := os.Stat(workspace)
-	if err != nil {
-		return fmt.Errorf("stat workspace HOME: %w", err)
-	}
-	if !info.IsDir() {
-		return errors.New("workspace HOME is not a directory")
-	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != ownerUID {
-		return errors.New("workspace HOME must be owned by the current SSH account")
 	}
 	return Grant(workspace, ownerUID, targetUID, databasePath)
 }
@@ -124,6 +106,9 @@ func Grant(root string, ownerUID, targetUID uint32, databasePath string) error {
 		if err != nil {
 			return fmt.Errorf("inspect workspace path %q: %w", path, err)
 		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil // DirEntry.Type may be unknown on some filesystems.
+		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !ok {
 			return fmt.Errorf("cannot inspect ownership of workspace path %q", path)
@@ -157,12 +142,14 @@ func ensureDatabaseOutsideWorkspace(databasePath, workspace string) error {
 	if err != nil {
 		return fmt.Errorf("resolve SQLite database path symlinks: %w", err)
 	}
-	inside, err := pathWithin(workspace, resolved)
-	if err != nil {
-		return fmt.Errorf("compare workspace and database paths: %w", err)
-	}
-	if inside {
-		return errors.New("SQLite database is inside the workspace; refusing to grant sandbox access")
+	for _, candidate := range []string{absolute, resolved} {
+		inside, err := pathWithin(workspace, candidate)
+		if err != nil {
+			return fmt.Errorf("compare workspace and database paths: %w", err)
+		}
+		if inside {
+			return errors.New("SQLite database path resolves inside the workspace; refusing to grant sandbox access")
+		}
 	}
 	return nil
 }
@@ -248,7 +235,7 @@ func grantACL(path string, targetUID uint32, access uint8, isDir bool) error {
 }
 
 func readACL(path string) ([]aclEntry, error) {
-	cmd := exec.Command("getfacl", "-cpnE", "--", path)
+	cmd := exec.Command("getfacl", "-cpnE", "-P", "--", path)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("getfacl %q: %w", path, err)
@@ -262,14 +249,14 @@ func readACL(path string) ([]aclEntry, error) {
 
 func writeACL(path string, entries []aclEntry) error {
 	lines := make([]string, 0, len(entries))
-	for _, entry := range sortACL(entries) {
+	for _, entry := range entries {
 		prefix := ""
 		if entry.defaultScope {
 			prefix = "default:"
 		}
 		lines = append(lines, prefix+entry.tag+":"+entry.qualifier+":"+formatPerms(entry.perms))
 	}
-	cmd := exec.Command("setfacl", "--set-file=-", "--", path)
+	cmd := exec.Command("setfacl", "-P", "--set-file=-", "--", path)
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("setfacl %q: %w: %s", path, err, strings.TrimSpace(string(output)))
@@ -347,7 +334,7 @@ func updateScope(entries []aclEntry, defaultScope bool, targetUID uint32, desire
 		}
 	}
 	updated = append(updated, aclEntry{defaultScope: defaultScope, tag: "mask", perms: newMask})
-	return sortACL(updated)
+	return updated
 }
 
 func effectivePermissions(entries []aclEntry, stat *syscall.Stat_t, targetUID uint32) uint8 {
@@ -425,36 +412,4 @@ func formatPerms(perms uint8) string {
 		}
 	}
 	return string(value)
-}
-
-func sortACL(entries []aclEntry) []aclEntry {
-	sort.SliceStable(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		if a.defaultScope != b.defaultScope {
-			return !a.defaultScope
-		}
-		rank := func(entry aclEntry) int {
-			switch entry.tag {
-			case "user":
-				if entry.qualifier == "" {
-					return 0
-				}
-				return 1
-			case "group":
-				if entry.qualifier == "" {
-					return 2
-				}
-				return 3
-			case "mask":
-				return 4
-			default:
-				return 5
-			}
-		}
-		if rank(a) != rank(b) {
-			return rank(a) < rank(b)
-		}
-		return a.qualifier < b.qualifier
-	})
-	return entries
 }

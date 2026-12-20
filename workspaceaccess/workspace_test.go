@@ -56,7 +56,10 @@ func TestGrantWorkspaceACLsAndPreserveExistingGroupRights(t *testing.T) {
 	// The mask hides group write before the change. Adding the named sandbox
 	// user must not make that write effective for the pre-existing group entry.
 	if output, err := exec.Command("setfacl", "-m", "g:4242:rw-", "-m", "m::r--", "--", bashrc).CombinedOutput(); err != nil {
-		t.Fatalf("seed ACL: %v: %s", err, output)
+		t.Fatalf("seed file ACL: %v: %s", err, output)
+	}
+	if output, err := exec.Command("setfacl", "-m", "d:g:4242:rw-", "-m", "d:m::r--", "--", root).CombinedOutput(); err != nil {
+		t.Fatalf("seed default ACL: %v: %s", err, output)
 	}
 	if err := Grant(root, uint32(os.Getuid()), SandboxUID, database); err != nil {
 		t.Fatalf("Grant: %v", err)
@@ -76,6 +79,9 @@ func TestGrantWorkspaceACLsAndPreserveExistingGroupRights(t *testing.T) {
 	if !strings.Contains(rootACL, "user:"+strconv.Itoa(int(SandboxUID))+":rwx\n") ||
 		!strings.Contains(rootACL, "default:user:"+strconv.Itoa(int(SandboxUID))+":rwx\n") {
 		t.Fatalf("workspace directory access/default ACL missing:\n%s", rootACL)
+	}
+	if !strings.Contains(rootACL, "default:group:4242:r--\n") {
+		t.Fatalf("pre-existing default group rights were not preserved:\n%s", rootACL)
 	}
 	parentACL := getACL(t, base)
 	if !strings.Contains(parentACL, "user:"+strconv.Itoa(int(SandboxUID))+":--x\n") {
@@ -114,6 +120,46 @@ func TestGrantWorkspaceACLsAndPreserveExistingGroupRights(t *testing.T) {
 	if !strings.Contains(getACL(t, futureDir), "default:user:"+strconv.Itoa(int(SandboxUID))+":rwx") {
 		t.Fatal("new workspace directory did not inherit sandbox default ACL")
 	}
+
+	// A restrictive create mode can mask a default ACL. The next shell
+	// invocation refreshes the existing entry before exec.
+	privateFile := filepath.Join(root, "private.txt")
+	file, err = os.OpenFile(privateFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	privateDir := filepath.Join(root, "private-dir")
+	if err := os.Mkdir(privateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	assertEffective := func(path string, want uint8) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			t.Fatal("cannot inspect workspace entry ownership")
+		}
+		entries, err := readACL(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := effectivePermissions(entries, stat, SandboxUID); got != want {
+			t.Fatalf("%s: effective permissions = %03b, want %03b", path, got, want)
+		}
+	}
+	assertEffective(privateFile, 0)
+	assertEffective(privateDir, 0)
+	if err := Grant(root, uint32(os.Getuid()), SandboxUID, database); err != nil {
+		t.Fatalf("refresh ACLs after restrictive creation modes: %v", err)
+	}
+	assertEffective(privateFile, 6)
+	assertEffective(privateDir, 7)
 }
 
 func TestGrantRefusesDatabaseInsideWorkspace(t *testing.T) {
@@ -133,6 +179,49 @@ func TestGrantRefusesDatabaseInsideWorkspace(t *testing.T) {
 	}
 }
 
+func TestGrantDoesNotFollowWorkspaceSymlinks(t *testing.T) {
+	requireACLTools(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(base, "hippopotamus.db")
+	writeTestFile(t, database, 0600)
+	outside := filepath.Join(base, "outside.txt")
+	writeTestFile(t, outside, 0600)
+	if err := os.Symlink(outside, filepath.Join(root, "outside-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Grant(root, uint32(os.Getuid()), SandboxUID, database); err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
+	if strings.Contains(getACL(t, outside), "user:"+strconv.Itoa(int(SandboxUID))+":") {
+		t.Fatal("workspace symlink target received a sandbox ACL")
+	}
+}
+
+func TestGrantRejectsDatabaseSymlinkInsideWorkspace(t *testing.T) {
+	requireACLTools(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(base, "hippopotamus.db")
+	writeTestFile(t, database, 0600)
+	databaseLink := filepath.Join(root, "database-link")
+	if err := os.Symlink(database, databaseLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := Grant(root, uint32(os.Getuid()), SandboxUID, databaseLink); err == nil {
+		t.Fatal("Grant accepted a database path located inside the workspace")
+	}
+	if strings.Contains(getACL(t, root), "user:"+strconv.Itoa(int(SandboxUID))+":") {
+		t.Fatal("workspace ACL was applied despite the database symlink conflict")
+	}
+}
+
 func TestGrantSkipsDatabaseHardLinks(t *testing.T) {
 	requireACLTools(t)
 	base := t.TempDir()
@@ -146,14 +235,22 @@ func TestGrantSkipsDatabaseHardLinks(t *testing.T) {
 	if err := os.Link(database, link); err != nil {
 		t.Skipf("hard links unavailable: %v", err)
 	}
+	wal := database + "-wal"
+	writeTestFile(t, wal, 0600)
+	walLink := filepath.Join(root, "database-wal-link")
+	if err := os.Link(wal, walLink); err != nil {
+		t.Skipf("sidecar hard links unavailable: %v", err)
+	}
 	regular := filepath.Join(root, "notes.txt")
 	writeTestFile(t, regular, 0600)
 
 	if err := Grant(root, uint32(os.Getuid()), SandboxUID, database); err != nil {
 		t.Fatalf("Grant: %v", err)
 	}
-	if strings.Contains(getACL(t, link), "user:"+strconv.Itoa(int(SandboxUID))+":") {
-		t.Fatal("database hard link received a sandbox ACL")
+	for _, protectedLink := range []string{link, walLink} {
+		if strings.Contains(getACL(t, protectedLink), "user:"+strconv.Itoa(int(SandboxUID))+":") {
+			t.Fatalf("database or sidecar hard link %s received a sandbox ACL", protectedLink)
+		}
 	}
 	if !strings.Contains(getACL(t, regular), "user:"+strconv.Itoa(int(SandboxUID))+":rw-\n") {
 		t.Fatal("ordinary workspace file did not receive the sandbox ACL")
