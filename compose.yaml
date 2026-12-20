@@ -19,6 +19,8 @@ services:
       - ssh_authorized_keys
     networks:
       - hippopotamus
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "65535"
     ports:
       - "2222:22/tcp"
       - "127.0.0.1:8081:8081/tcp"
