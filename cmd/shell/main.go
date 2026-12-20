@@ -9,6 +9,7 @@ import (
 	"hippopotamus/internal/tlsconfig"
 	"hippopotamus/quarantine"
 	"hippopotamus/users"
+	"hippopotamus/workspaceaccess"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -156,6 +157,18 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 	execPath := path
 	args := append([]string{command.Command0}, command.CommandArgs...)
 	if executionConfig.ExecutionUID != nil {
+		if *executionConfig.ExecutionUID == workspaceaccess.SandboxUID {
+			childHome := ""
+			for _, variable := range environment {
+				if name, value, ok := strings.Cut(variable, "="); ok && name == "HOME" {
+					childHome = value
+					break
+				}
+			}
+			if err := workspaceaccess.Prepare(childHome, util.DatabasePathFromEnv(), *executionConfig.ExecutionUID); err != nil {
+				return fmt.Errorf("prepare sandbox workspace access: %w", err)
+			}
+		}
 		targetUID := "#" + strconv.FormatUint(uint64(*executionConfig.ExecutionUID), 10)
 		execPath = sudoExecPath
 		args = []string{sudoExecPath, "-n", "-E", "-u", targetUID, "--", setprivExecPath, "--no-new-privs", "--", path}

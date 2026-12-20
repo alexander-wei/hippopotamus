@@ -28,6 +28,7 @@ RUN uv python install 3.15 --default && \
 
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    acl \
     ca-certificates \
     openssh-server \
     openssl \
@@ -41,6 +42,21 @@ RUN apt-get update && \
     ln -s /usr/local/go/bin/gofmt /usr/bin/gofmt && \
     mkdir -p /run/sshd
 
+# Smoke-check that the locked-down service UID can traverse its workspace
+# and edit a regular .bashrc without executable permission.
+RUN set -eu; \
+    workspace="$(mktemp -d)"; \
+    trap 'rm -rf "$workspace"' EXIT; \
+    chown 1000:1000 "$workspace"; \
+    chmod 0700 "$workspace"; \
+    printf '%s\n' 'workspace rc' > "$workspace/.bashrc"; \
+    chown 1000:1000 "$workspace/.bashrc"; \
+    chmod 0600 "$workspace/.bashrc"; \
+    setfacl -m u:65532:rwx -m d:u:65532:rwx "$workspace"; \
+    setfacl -m u:65532:rw- "$workspace/.bashrc"; \
+    setpriv --reuid=65532 --regid=65532 --clear-groups -- /bin/sh -eu -c \
+        'test -x "$1" && test -r "$1/.bashrc" && test -w "$1/.bashrc" && ! test -x "$1/.bashrc" && printf "%s" changed >> "$1/.bashrc"' \
+        sh "$workspace"
 # Fixed, non-login identity for commands launched from the Hippopotamus shell.
 # Keep it outside the dynamic SSH account and its groups, including any DB group.
 RUN useradd --uid 65532 --no-create-home --home-dir /nonexistent \
