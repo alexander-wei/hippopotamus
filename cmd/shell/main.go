@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -20,9 +19,15 @@ import (
 	"gorm.io/gorm"
 )
 
+// sandboxUID is the fixed POSIX UID created by cmd/shell/Dockerfile.
+const sandboxUID = "#65532"
+const sudoExecPath = "/usr/bin/sudo"
+const setprivExecPath = "/usr/bin/setpriv"
+
+var sandboxLauncher = launchAsSandbox
+
 func main() {
 	defer func() { os.Exit(1) }()
-
 	logger := slog.New(
 		slog.NewTextHandler(
 			os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug},
@@ -147,8 +152,18 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 		return fmt.Errorf("load configured environment variables: %w", err)
 	}
 	environment := execenv.Merge(os.Environ(), configuredEnvironment)
-	if err := syscall.Exec(path, slices.Concat([]string{command.Command0}, command.CommandArgs), environment); err != nil {
-		return fmt.Errorf("execute command: %w", err)
+	if err := sandboxLauncher(path, command, environment); err != nil {
+		return fmt.Errorf("execute command as UID %s: %w", sandboxUID, err)
 	}
 	return nil
+}
+
+// launchAsSandbox replaces the Hippo shell with a direct sudo transition to
+// the fixed sandbox UID, then sets no_new_privs before replacing setpriv with
+// the command. sudoers permits environment preservation for this command;
+// argv and environment are passed as exec data, never interpolated by a shell.
+func launchAsSandbox(path string, command util.Command, environment []string) error {
+	args := []string{sudoExecPath, "-n", "-E", "-u", sandboxUID, "--", setprivExecPath, "--no-new-privs", "--", path}
+	args = append(args, command.CommandArgs...)
+	return syscall.Exec(sudoExecPath, args, environment)
 }

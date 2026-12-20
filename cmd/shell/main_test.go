@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	util "hippopotamus"
@@ -95,6 +96,11 @@ func runNormalExecHelper(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	// This host-side test verifies process replacement, not container sudo policy.
+	sandboxLauncher = func(path string, command util.Command, environment []string) error {
+		argv := append([]string{command.Command0}, command.CommandArgs...)
+		return syscall.Exec(path, argv, environment)
+	}
 	command := util.Command{
 		Command0:    "/bin/sh",
 		CommandArgs: []string{"-c", "printf 'child stdout'; printf 'child stderr' >&2"},

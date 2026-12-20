@@ -33,12 +33,25 @@ RUN apt-get update && \
     openssl \
     login \
     sudo \
+    util-linux \
     git && \
     update-ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     ln -s /usr/local/go/bin/go /usr/bin/go && \
     ln -s /usr/local/go/bin/gofmt /usr/bin/gofmt && \
     mkdir -p /run/sshd
+
+# Fixed, non-login identity for commands launched from the Hippopotamus shell.
+# Keep it outside the dynamic SSH account and its groups, including any DB group.
+RUN useradd --uid 65532 --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin --user-group hippo-command && \
+    printf '%s\n' \
+        'ALL, !hippo-command, !#65532 ALL=(#65532) NOPASSWD: SETENV: /usr/bin/setpriv --no-new-privs -- *' \
+        > /etc/sudoers.d/hippopotamus-command && \
+    chmod 0440 /etc/sudoers.d/hippopotamus-command && \
+    visudo -cf /etc/sudoers.d/hippopotamus-command && \
+    sudo -l -U nobody 2>&1 | grep -q '/usr/bin/setpriv' && \
+    ! sudo -l -U hippo-command 2>&1 | grep -q 'may run the following commands'
 
 COPY --from=builder /out/go_build_hippopotamus_cmd_shell /opt/
 COPY --from=builder /out/go_build_hippopotamus_cmd_admin /opt/
