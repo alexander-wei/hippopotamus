@@ -141,3 +141,40 @@ func writeExecEnvVarLoadError(c *gin.Context, err error) {
 	}
 	writeError(c, http.StatusInternalServerError, "Could not load the environment variable.")
 }
+
+type updateExecConfigRequest struct {
+	ExecutionUID *uint32 `json:"execution_uid"`
+}
+
+func (s *adminServer) getExecConfig(c *gin.Context) {
+	config, err := execenv.LoadExecutionConfig(s.db)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "Could not load execution settings.")
+		return
+	}
+	c.JSON(http.StatusOK, config)
+}
+
+func (s *adminServer) updateExecConfig(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBody)
+	var request updateExecConfigRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		writeError(c, http.StatusBadRequest, "Provide valid execution settings JSON.")
+		return
+	}
+	config := execenv.ExecutionConfig{ExecutionUID: request.ExecutionUID}
+	if err := config.Validate(); err != nil {
+		writeError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := execenv.SaveExecutionConfig(s.db, config); err != nil {
+		writeError(c, http.StatusInternalServerError, "Could not save execution settings.")
+		return
+	}
+	config, err := execenv.LoadExecutionConfig(s.db)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "Could not reload execution settings.")
+		return
+	}
+	c.JSON(http.StatusOK, config)
+}

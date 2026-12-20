@@ -191,7 +191,7 @@ func openDatabase(path string) (*gorm.DB, error) {
 		sqlDB.SetMaxOpenConns(1)
 		sqlDB.SetMaxIdleConns(1)
 	}
-	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}, &execenv.EnvironmentVariable{}); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}, &execenv.EnvironmentVariable{}, &execenv.ExecutionConfig{}); err != nil {
 		if sqlDB, dbErr := db.DB(); dbErr == nil {
 			_ = sqlDB.Close()
 		}
@@ -306,6 +306,8 @@ func (s *adminServer) router() *gin.Engine {
 	secure.POST("/api/exec-env-vars", s.createExecEnvVar)
 	secure.PUT("/api/exec-env-vars/:id", s.updateExecEnvVar)
 	secure.DELETE("/api/exec-env-vars/:id", s.deleteExecEnvVar)
+	secure.GET("/api/exec-config", s.getExecConfig)
+	secure.PUT("/api/exec-config", s.updateExecConfig)
 	secure.POST("/api/users", s.createUser)
 	secure.POST("/api/users/:name/totp/verify", protection.Middleware(), s.verifyTOTP)
 	// Preserve the original enrollment API for authenticated admin clients.
