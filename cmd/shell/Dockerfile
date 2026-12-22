@@ -28,6 +28,7 @@ RUN uv python install 3.15 --default && \
 
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    acl \
     ca-certificates \
     openssh-server \
     openssl \
@@ -45,6 +46,7 @@ RUN apt-get update && \
 # Keep it outside the dynamic SSH account and its groups, including any DB group.
 RUN useradd --uid 65532 --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin --user-group hippo-command && \
+    setfacl -m u:65532:rwx,d:u:65532:rwx /tmp && \
     printf '%s\n' \
         'ALL, !hippo-command, !#65532 ALL=(#65532) NOPASSWD: SETENV: /usr/bin/setpriv --no-new-privs -- *' \
         > /etc/sudoers.d/hippopotamus-command && \
