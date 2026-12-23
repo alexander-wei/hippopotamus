@@ -159,6 +159,17 @@ mark_stage launch
 sg "$SSH_USER" -c "cd '$home_dir' && exec /opt/go_build_hippopotamus_cmd_admin --admin-password \"\$ADMIN_PASSWORD\" --listen \"\${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}\"" &
 
 # SVC user needs to read/write /tmp
-setfacl -m u:65532:rwX,d:u:65532:rwX /tmp
+setfacl -m u:hippo-command:rwX,d:u:hippo-command:rwX /tmp
+
+mkdir -p /tmp/openclaw-sandboxes
+chown hippo:hippo /tmp/openclaw-sandboxes
+chmod 700 /tmp/openclaw-sandboxes
+chmod +t /tmp/openclaw-sandboxes
+
+setfacl -m u:hippo-command:rwx /tmp/openclaw-sandboxes
+
+setfacl -d -m \
+    u::rwX,u:hippo-command:rwX,g::---,m::rwX,o::--- \
+    /tmp/openclaw-sandboxes
 
 exec "$@"
