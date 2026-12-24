@@ -269,6 +269,12 @@ func (s *adminServer) router() *gin.Engine {
 	protection := security.NewProtection(security.DefaultConfig())
 	router.GET("/login", s.loginPage)
 	router.POST("/api/login", protection.Middleware(), s.login)
+	viewTokenProtection := security.NewProtection(security.DefaultConfig())
+	viewTokenNoStore := func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Next()
+	}
+	router.POST("/api/quarantine-view/token", viewTokenNoStore, viewTokenProtection.Middleware(), s.issueQuarantineViewToken)
 	router.GET("/", s.requireAdminSession(), func(c *gin.Context) { c.Redirect(http.StatusFound, "/secure/") })
 	secure := router.Group("/secure", s.requireAdminSession())
 	secure.POST("/api/logout", s.logout)
