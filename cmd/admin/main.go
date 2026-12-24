@@ -196,7 +196,7 @@ func openDatabase(path string) (*gorm.DB, error) {
 		sqlDB.SetMaxOpenConns(1)
 		sqlDB.SetMaxIdleConns(1)
 	}
-	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}, &execenv.EnvironmentVariable{}, &execenv.ExecutionConfig{}); err != nil {
+	if err := db.AutoMigrate(&quarantine.MatchModel{}, &quarantine.SessionModel{}, &quarantine.QuarantineModel{}, &quarantine.QuarantineWebhookConfigModel{}, &users.UserModel{}, &quarantine.ViewTOTPReplayModel{}, &quarantine.ViewFlowGrantModel{}, &execenv.EnvironmentVariable{}, &execenv.ExecutionConfig{}); err != nil {
 		if sqlDB, dbErr := db.DB(); dbErr == nil {
 			_ = sqlDB.Close()
 		}

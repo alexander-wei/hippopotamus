@@ -19,8 +19,8 @@ const (
 	minimumSigningKeyBytes = 32
 )
 
-// LoadSigningKey reads the stable secret from mutually exclusive environment
-// sources, falling back to the path-only setting in hippo.conf.
+// LoadSigningKey reads a configured stable secret. A nil key means JWT support
+// is disabled and quarantine views must use the one-time TOTP flow.
 func LoadSigningKey() ([]byte, error) {
 	return loadSigningKey(os.LookupEnv, os.ReadFile, HippoConfigFile)
 }
@@ -39,17 +39,17 @@ func loadSigningKey(lookupEnv func(string) (string, bool), readFile func(string)
 		if !hasSecretFile {
 			configContents, err := readFile(configFile)
 			if err != nil {
-				if !errors.Is(err, os.ErrNotExist) {
-					return nil, fmt.Errorf("read quarantine view config %s: %w", configFile, err)
+				if errors.Is(err, os.ErrNotExist) {
+					return nil, nil
 				}
-				return nil, missingSigningKeyError(configFile)
+				return nil, fmt.Errorf("read quarantine view config %s: %w", configFile, err)
 			}
 			secretFile, err = signingKeyFileFromConfig(configContents)
 			if err != nil {
 				return nil, fmt.Errorf("parse quarantine view config %s: %w", configFile, err)
 			}
 			if secretFile == "" {
-				return nil, missingSigningKeyError(configFile)
+				return nil, nil
 			}
 		}
 		if strings.TrimSpace(secretFile) == "" {
@@ -66,10 +66,6 @@ func loadSigningKey(lookupEnv func(string) (string, bool), readFile func(string)
 		return nil, err
 	}
 	return append([]byte(nil), key...), nil
-}
-
-func missingSigningKeyError(configFile string) error {
-	return fmt.Errorf("quarantine view JWT signing secret is required; set %s or %s, or add %s=<protected-file-path> to %s (never put secret bytes in hippo.conf)", SigningKeyEnv, SigningKeyFileEnv, SigningKeyConfigKey, configFile)
 }
 
 func signingKeyFileFromConfig(contents []byte) (string, error) {
