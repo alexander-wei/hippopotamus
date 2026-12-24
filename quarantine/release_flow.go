@@ -151,6 +151,7 @@ const releaseSessionPage = `<!doctype html>
       const rejectButton = rejectForm.querySelector("button");
       const releasePath = window.location.pathname;
       const secureReleasePath = "/secure" + releasePath;
+      const viewTokenEndpoint = "/api/quarantine-view/token";
       const detailsEndpoint = secureReleasePath + "/details";
       const allowEndpoint = secureReleasePath.slice(0, -"/release".length) + "/allow";
       const rejectEndpoint = secureReleasePath.slice(0, -"/release".length) + "/reject";
@@ -228,14 +229,32 @@ const releaseSessionPage = `<!doctype html>
         authButton.disabled = true;
 
         try {
+          const tokenResponse = await fetch(viewTokenEndpoint, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({code: authCode.value.trim()}),
+            cache: "no-store",
+            credentials: "same-origin"
+          });
+          if (tokenResponse.status === 401) {
+            throw new Error("The authenticator code was not accepted. Check your device time and enter the current code.");
+          }
+          if (tokenResponse.status === 426) {
+            throw new Error("Secure HTTPS is required to view quarantined session details.");
+          }
+          if (!tokenResponse.ok) {
+            throw new Error("View authorization could not be issued. Check your code and try again.");
+          }
+
           const response = await fetch(detailsEndpoint, {
             method: "POST",
-            headers: {"X-TOTP-Passcode": authCode.value.trim()},
             cache: "no-store",
             credentials: "same-origin"
           });
           if (response.status === 401) {
-            throw new Error("The authenticator code was not accepted. Check your device time and enter the current code.");
+            sessionStep.classList.remove("d-none");
+            releaseStep.classList.add("d-none");
+            throw new Error("Your view authorization expired or was not accepted. Enter a current authenticator code to try again.");
           }
           if (!response.ok) {
             throw new Error("Session details could not be loaded. The session may no longer be quarantined.");
