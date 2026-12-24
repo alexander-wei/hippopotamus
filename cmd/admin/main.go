@@ -67,7 +67,6 @@ type adminServer struct {
 	db                      *gorm.DB
 	listenerAddr            net.Addr
 	password                string
-	viewJWTSigningKey       []byte
 	sessionExportBufferSize int
 	sessionsMu              sync.Mutex
 	sessions                map[string]time.Time
@@ -151,8 +150,8 @@ func run(args []string) error {
 	gin.SetMode(gin.ReleaseMode)
 	slog.Default().Debug("Hippopotamus version", "version", util.Version)
 	session := util.Session{Db: db, Logger: slog.Default()}
-	application := newAdminApplicationRouter(session)
-	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, listenerAddr: listener.Addr(), password: options.adminPassword, viewJWTSigningKey: viewJWTSigningKey, sessionExportBufferSize: options.sessionExportBufferSize}
+	application := newAdminApplicationRouter(session, viewJWTSigningKey)
+	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, listenerAddr: listener.Addr(), password: options.adminPassword, sessionExportBufferSize: options.sessionExportBufferSize}
 	router := server.router()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -244,8 +243,8 @@ func envOrDefault(name, fallback string) string {
 	return fallback
 }
 
-func newAdminApplicationRouter(session util.Session) *gin.Engine {
-	return quarantine.NewApplicationRouter(session)
+func newAdminApplicationRouter(session util.Session, viewJWTSigningKey []byte) *gin.Engine {
+	return quarantine.NewApplicationRouter(session, viewJWTSigningKey)
 }
 
 func newEnrollmentRouter(session util.Session) *gin.Engine {
@@ -269,12 +268,6 @@ func (s *adminServer) router() *gin.Engine {
 	protection := security.NewProtection(security.DefaultConfig())
 	router.GET("/login", s.loginPage)
 	router.POST("/api/login", protection.Middleware(), s.login)
-	viewTokenProtection := security.NewProtection(security.DefaultConfig())
-	viewTokenNoStore := func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		c.Next()
-	}
-	router.POST("/api/quarantine-view/token", viewTokenNoStore, viewTokenProtection.Middleware(), s.issueQuarantineViewToken)
 	router.GET("/", s.requireAdminSession(), func(c *gin.Context) { c.Redirect(http.StatusFound, "/secure/") })
 	secure := router.Group("/secure", s.requireAdminSession())
 	secure.POST("/api/logout", s.logout)

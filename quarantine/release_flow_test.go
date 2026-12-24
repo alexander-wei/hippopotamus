@@ -84,7 +84,7 @@ func arrangeReleaseFixture(t *testing.T) releaseFixture {
 		t.Fatal(err)
 	}
 
-	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, []byte("a-stable-signing-secret-with-at-least-32-bytes"))
 	return releaseFixture{db: db, router: router, sessionID: session.ID, session: sessionUUID, secret: totpSecret}
 }
 

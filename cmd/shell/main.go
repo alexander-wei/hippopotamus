@@ -7,6 +7,7 @@ import (
 	util "hippopotamus"
 	"hippopotamus/execenv"
 	"hippopotamus/internal/tlsconfig"
+	"hippopotamus/internal/viewjwt"
 	"hippopotamus/quarantine"
 	"hippopotamus/users"
 	"log/slog"
@@ -37,6 +38,7 @@ func main() {
 		return
 	}
 	tlsconfig.ExposeDefaultPaths(tlsConfig)
+	viewjwt.ExposeDefaultSigningKeyFile()
 
 	db := func() *gorm.DB {
 		if db, err := gorm.Open(sqlite.Open(dbOptions.DbPath), &gorm.Config{}); err == nil {
@@ -76,6 +78,25 @@ func main() {
 
 // commandString runs SSH's remote-command form in an interactive Bash so
 // that the SSH user's configured .bashrc environment is applied.
+func withoutEnvironmentVariables(environment []string, names ...string) []string {
+	filtered := make([]string, 0, len(environment))
+	for _, entry := range environment {
+		name, _, _ := strings.Cut(entry, "=")
+		remove := false
+		for _, blocked := range names {
+			if name == blocked {
+				remove = true
+				break
+			}
+		}
+		if !remove {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}
+
+// commandString runs SSH's remote-command form in an interactive Bash so the user's configured .bashrc environment is applied.
 func commandString(command string) util.Command {
 	return util.Command{Command0: "bash", CommandArgs: []string{"-i", "-c", command}}
 }
@@ -106,6 +127,10 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 		return fmt.Errorf("check command quarantine: %w", err)
 	}
 	if len(quarantines) > 0 {
+		viewJWTSigningKey, err := viewjwt.LoadSigningKey()
+		if err != nil {
+			return fmt.Errorf("configure quarantine view JWT signing key: %w", err)
+		}
 		listenPorts, err := quarantine.ListenPortRangeFromEnv()
 		if err != nil {
 			if rejectErr := rejectIfStillQuarantined(session, sessionModel.Uuid); rejectErr != nil {
@@ -113,7 +138,7 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 			}
 			return fmt.Errorf("invalid quarantiner listen-port range: %w", err)
 		}
-		poller := quarantine.NewPollerWithPortRange(quarantine.Controller{Session: session}, session, listenPorts)
+		poller := quarantine.NewPollerWithPortRange(quarantine.Controller{Session: session}, session, listenPorts, viewJWTSigningKey)
 		pollerErr := poller.Main(sessionModel)
 
 		quarantines, err = quarantineRepository.LookupSession(sessionModel.Uuid)
@@ -149,6 +174,7 @@ func replaceThisProcess(db *gorm.DB, logger *slog.Logger, command util.Command, 
 		return fmt.Errorf("load configured environment variables: %w", err)
 	}
 	environment := execenv.Merge(os.Environ(), configuredEnvironment)
+	environment = withoutEnvironmentVariables(environment, viewjwt.SigningKeyEnv, viewjwt.SigningKeyFileEnv)
 	executionConfig, err := execenv.LoadExecutionConfig(db)
 	if err != nil {
 		return fmt.Errorf("load execution settings: %w", err)
