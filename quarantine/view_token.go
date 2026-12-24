@@ -74,7 +74,7 @@ func issueQuarantineViewToken(session util.Session, signingKey []byte) gin.Handl
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not issue quarantine-view authorization."})
 			return
 		}
-		http.SetCookie(c.Writer, &http.Cookie{
+		c.SetCookieData(&http.Cookie{
 			Name: viewjwt.CookieName, Value: token, Path: "/", Expires: expiresAt,
 			MaxAge: int(viewjwt.TokenLifetime / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
 		})

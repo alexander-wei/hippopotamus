@@ -10,12 +10,12 @@ import (
 
 func quarantineViewJWTMiddleware(signingKey []byte) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		cookie, err := c.Request.Cookie(viewjwt.CookieName)
-		if err != nil || cookie.Value == "" {
+		cookie, err := c.Cookie(viewjwt.CookieName)
+		if err != nil || cookie == "" {
 			c.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
-		if _, err := viewjwt.Validate(cookie.Value, signingKey); err != nil {
+		if _, err := viewjwt.Validate(cookie, signingKey); err != nil {
 			c.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
