@@ -246,8 +246,12 @@ const releaseSessionPage = `<!doctype html>
             throw new Error("View authorization could not be issued. Check your code and try again.");
           }
 
+          const detailsHeaders = tokenResponse.headers.get("X-Quarantine-View-Auth") === "totp"
+            ? {"X-TOTP-Passcode": authCode.value.trim()}
+            : {};
           const response = await fetch(detailsEndpoint, {
             method: "POST",
+            headers: detailsHeaders,
             cache: "no-store",
             credentials: "same-origin"
           });
@@ -260,6 +264,7 @@ const releaseSessionPage = `<!doctype html>
             throw new Error("Session details could not be loaded. The session may no longer be quarantined.");
           }
           const session = await response.json();
+          authCode.value = "";
           document.getElementById("session-uuid").textContent = session.uuid;
           const command = session.command || "";
           details.value = command;

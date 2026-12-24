@@ -158,58 +158,30 @@ fi
 mark_stage view-jwt-secret
 view_jwt_secret_file="${HIPPO_QUARANTINE_VIEW_JWT_SECRET_FILE:-}"
 view_jwt_secret="${HIPPO_QUARANTINE_VIEW_JWT_SECRET:-}"
-view_jwt_secret_optional="${HIPPO_QUARANTINE_VIEW_JWT_SECRET_OPTIONAL:-false}"
-if [[ ! -v HIPPO_QUARANTINE_VIEW_JWT_SECRET_FILE && ! -v HIPPO_QUARANTINE_VIEW_JWT_SECRET ]]; then
-    view_jwt_secret_optional=true
-fi
+[[ -z "$view_jwt_secret_file" || -z "$view_jwt_secret" ]] || fail
 view_jwt_secret_target=/run/hippopotamus/quarantine-view-jwt-signing-key
 install -d -m 0700 -o "$ssh_uid" -g "$ssh_gid" /run/hippopotamus
-if [[ "$view_jwt_secret_optional" == "true" ]]; then
-    view_jwt_secret_file=""
-fi
-if [[ -n "$view_jwt_secret_file" && -n "$view_jwt_secret" ]]; then
-    printf 'entrypoint: configure only one of HIPPO_QUARANTINE_VIEW_JWT_SECRET and HIPPO_QUARANTINE_VIEW_JWT_SECRET_FILE\n' >&2
-    fail
-fi
-view_jwt_secret_configured=false
 if [[ -n "$view_jwt_secret_file" ]]; then
-    if [[ ! -r "$view_jwt_secret_file" || ! -s "$view_jwt_secret_file" ]]; then
-        printf 'entrypoint: configured quarantine-view JWT key file must be readable and contain at least 32 bytes\n' >&2
-        fail
-    fi
+    [[ -r "$view_jwt_secret_file" && -s "$view_jwt_secret_file" ]] || fail
     view_jwt_secret_size="$(wc -c < "$view_jwt_secret_file")"
-    if [[ ! "$view_jwt_secret_size" =~ ^[0-9]+$ ]] || (( view_jwt_secret_size < 32 )); then
-        printf 'entrypoint: configured quarantine-view JWT key file must contain at least 32 bytes\n' >&2
-        fail
-    fi
+    [[ "$view_jwt_secret_size" =~ ^[0-9]+$ ]] && (( view_jwt_secret_size >= 32 )) || fail
     if [[ "$view_jwt_secret_file" != "$view_jwt_secret_target" ]]; then
         install -m 0400 -o "$ssh_uid" -g "$ssh_gid" "$view_jwt_secret_file" "$view_jwt_secret_target"
     else
         chown "$ssh_uid:$ssh_gid" "$view_jwt_secret_target"
         chmod 0400 "$view_jwt_secret_target"
     fi
-    view_jwt_secret_configured=true
 elif [[ -n "$view_jwt_secret" ]]; then
     view_jwt_secret_size="$(printf '%s' "$view_jwt_secret" | wc -c)"
-    if [[ ! "$view_jwt_secret_size" =~ ^[0-9]+$ ]] || (( view_jwt_secret_size < 32 )); then
-        printf 'entrypoint: HIPPO_QUARANTINE_VIEW_JWT_SECRET must contain at least 32 bytes\n' >&2
-        fail
-    fi
+    [[ "$view_jwt_secret_size" =~ ^[0-9]+$ ]] && (( view_jwt_secret_size >= 32 )) || fail
     (umask 077; printf '%s' "$view_jwt_secret" > "$view_jwt_secret_target")
     chown "$ssh_uid:$ssh_gid" "$view_jwt_secret_target"
     chmod 0400 "$view_jwt_secret_target"
-    view_jwt_secret_configured=true
-elif [[ "$view_jwt_secret_optional" != "true" ]]; then
-    printf 'entrypoint: configure a quarantine-view JWT secret or omit the key source for TOTP-only mode\n' >&2
+else
     fail
 fi
-if [[ "$view_jwt_secret_configured" == "true" ]]; then
-    export HIPPO_QUARANTINE_VIEW_JWT_SECRET_FILE="$view_jwt_secret_target"
-else
-    rm -f "$view_jwt_secret_target" || fail
-    unset HIPPO_QUARANTINE_VIEW_JWT_SECRET_FILE
-fi
-unset HIPPO_QUARANTINE_VIEW_JWT_SECRET HIPPO_QUARANTINE_VIEW_JWT_SECRET_OPTIONAL view_jwt_secret view_jwt_secret_file view_jwt_secret_size view_jwt_secret_optional view_jwt_secret_configured
+export HIPPO_QUARANTINE_VIEW_JWT_SECRET_FILE="$view_jwt_secret_target"
+unset HIPPO_QUARANTINE_VIEW_JWT_SECRET view_jwt_secret view_jwt_secret_file view_jwt_secret_size
 
 mark_stage launch
 sg "$SSH_USER" -c "cd '$home_dir' && exec /opt/go_build_hippopotamus_cmd_admin --admin-password \"\$ADMIN_PASSWORD\" --listen \"\${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}\"" &

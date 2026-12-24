@@ -1,10 +1,6 @@
 package quarantine
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -57,52 +53,25 @@ func issueQuarantineViewToken(session util.Session, signingKey []byte) gin.Handl
 			return
 		}
 
-		now := time.Now().UTC()
-		matchedUser, timeStep, valid, err := matchEnrolledUser(session.Db, code, now)
+		matchedUser, _, valid, err := matchEnrolledUser(session.Db, code, time.Now().UTC())
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not verify the authenticator code."})
 			return
 		}
 		if !valid || matchedUser == nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or previously used authenticator code."})
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid authenticator code."})
 			return
 		}
 
 		if len(signingKey) == 0 {
-			var uri struct {
-				UUID string `uri:"uuid" binding:"required,uuid"`
-			}
-			if err := c.ShouldBindUri(&uri); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "A quarantined session is required for TOTP-only viewing."})
-				return
-			}
-			grant, token, err := newViewFlowGrant(matchedUser.ID, uri.UUID, now)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not prepare one-time quarantine-view authorization."})
-				return
-			}
-			if err := storeViewFlowGrant(session.Db, grant, matchedUser.ID, timeStep, now); err != nil {
-				if errors.Is(err, errViewTOTPReplay) {
-					c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or previously used authenticator code."})
-					return
-				}
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not store one-time quarantine-view authorization."})
-				return
-			}
-			c.SetCookieData(&http.Cookie{Name: viewFlowCookieName, Value: token, Path: viewFlowCookiePath(uri.UUID), Expires: grant.ExpiresAt, MaxAge: int(viewFlowLifetime / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+			c.Header("X-Quarantine-View-Auth", "totp")
 			c.SetCookieData(&http.Cookie{Name: viewjwt.CookieName, Value: "", Path: "/", Expires: time.Unix(1, 0), MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 			c.Status(http.StatusNoContent)
 			return
 		}
 
-		if err := consumeViewTOTPReplay(session.Db, matchedUser.ID, timeStep, now); err != nil {
-			if errors.Is(err, errViewTOTPReplay) {
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or previously used authenticator code."})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not record authenticator-code use."})
-			return
-		}
+		now := time.Now().UTC()
+		c.Header("X-Quarantine-View-Auth", "jwt")
 		token, expiresAt, err := viewjwt.Issue(signingKey, matchedUser.Name, now)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not issue quarantine-view authorization."})
@@ -147,26 +116,4 @@ func matchingTOTPTimeStep(code, secret string, now time.Time) (int64, bool) {
 		}
 	}
 	return matchedStep, matches == 1
-}
-
-func newViewFlowGrant(userID uint, sessionUUID string, now time.Time) (ViewFlowGrantModel, string, error) {
-	randomToken := make([]byte, 32)
-	if _, err := rand.Read(randomToken); err != nil {
-		return ViewFlowGrantModel{}, "", err
-	}
-	token := base64.RawURLEncoding.EncodeToString(randomToken)
-	hash := sha256.Sum256([]byte(token))
-	return ViewFlowGrantModel{TokenHash: hex.EncodeToString(hash[:]), UserID: userID, SessionUUID: sessionUUID, ExpiresAt: now.Add(viewFlowLifetime)}, token, nil
-}
-
-func storeViewFlowGrant(db *gorm.DB, grant ViewFlowGrantModel, userID uint, timeStep int64, now time.Time) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := insertViewTOTPReplay(tx, userID, timeStep, now); err != nil {
-			return err
-		}
-		if err := tx.Where("expires_at <= ?", now).Delete(&ViewFlowGrantModel{}).Error; err != nil {
-			return err
-		}
-		return tx.Create(&grant).Error
-	})
 }

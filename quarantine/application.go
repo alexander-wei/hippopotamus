@@ -57,8 +57,7 @@ func newApplicationRouter(controller Controller, session util.Session, viewJWTSi
 	tokenProtection := security.NewProtection(security.DefaultConfig())
 	secure := app.Group("/secure", noStore())
 	totpProtected := secure.Group("", totpProtection.Middleware(), users.TotpMiddleware(session.Db))
-	viewJWTProtected := secure.Group("", viewJWTProtection.Middleware(), quarantineViewJWTMiddleware(viewJWTSigningKey))
-	viewFlowProtected := secure.Group("", security.NewProtection(security.DefaultConfig()).Middleware(), quarantineViewFlowMiddleware(session.Db))
+	viewJWTProtected := secure.Group("", viewJWTProtection.Middleware(), quarantineViewJWTMiddleware(viewJWTSigningKey, session.Db))
 	// Release PIN attempts key by the quarantined target's stable session UUID,
 	// not the source client IP or the secret PIN itself.
 	releasePINProtected := secure.Group("", totpProtection.MiddlewareWithKey(func(c *gin.Context) string {
@@ -75,11 +74,7 @@ func newApplicationRouter(controller Controller, session util.Session, viewJWTSi
 
 	viewJWTProtected.GET("/sessions/:uuid", controller.GetSession)
 	app.GET("/sessions/:uuid/release", controller.ReleaseSessionFlow)
-	if len(viewJWTSigningKey) == 0 {
-		viewFlowProtected.POST("/sessions/:uuid/release/details", controller.ReleaseSessionDetails)
-	} else {
-		viewJWTProtected.POST("/sessions/:uuid/release/details", controller.ReleaseSessionDetails)
-	}
+	viewJWTProtected.POST("/sessions/:uuid/release/details", controller.ReleaseSessionDetails)
 	releasePINProtected.GET("/sessions/:uuid/allow", controller.AllowSession)
 	releasePINProtected.POST("/sessions/:uuid/reject", controller.RejectSession)
 
