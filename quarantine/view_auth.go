@@ -15,7 +15,7 @@ func quarantineViewJWTMiddleware(signingKey []byte, db *gorm.DB) gin.HandlerFunc
 	return func(c *gin.Context) {
 		if len(signingKey) > 0 {
 			cookie, err := c.Cookie(viewjwt.CookieName)
-			if err == nil && cookie.Value != "" {
+			if err == nil && cookie != "" {
 				if _, err := viewjwt.Validate(cookie, signingKey); err == nil {
 					c.Next()
 					return
