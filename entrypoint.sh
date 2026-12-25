@@ -155,6 +155,34 @@ else
     rm -f /run/hippopotamus/tls/tls.crt /run/hippopotamus/tls/tls.key || fail
 fi
 
+mark_stage view-jwt-secret
+view_jwt_secret_file="${HIPPO_QUARANTINE_VIEW_JWT_SECRET_FILE:-}"
+view_jwt_secret="${HIPPO_QUARANTINE_VIEW_JWT_SECRET:-}"
+[[ -z "$view_jwt_secret_file" || -z "$view_jwt_secret" ]] || fail
+view_jwt_secret_target=/run/hippopotamus/quarantine-view-jwt-signing-key
+install -d -m 0700 -o "$ssh_uid" -g "$ssh_gid" /run/hippopotamus
+if [[ -n "$view_jwt_secret_file" ]]; then
+    [[ -r "$view_jwt_secret_file" && -s "$view_jwt_secret_file" ]] || fail
+    view_jwt_secret_size="$(wc -c < "$view_jwt_secret_file")"
+    [[ "$view_jwt_secret_size" =~ ^[0-9]+$ ]] && (( view_jwt_secret_size >= 32 )) || fail
+    if [[ "$view_jwt_secret_file" != "$view_jwt_secret_target" ]]; then
+        install -m 0400 -o "$ssh_uid" -g "$ssh_gid" "$view_jwt_secret_file" "$view_jwt_secret_target"
+    else
+        chown "$ssh_uid:$ssh_gid" "$view_jwt_secret_target"
+        chmod 0400 "$view_jwt_secret_target"
+    fi
+elif [[ -n "$view_jwt_secret" ]]; then
+    view_jwt_secret_size="$(printf '%s' "$view_jwt_secret" | wc -c)"
+    [[ "$view_jwt_secret_size" =~ ^[0-9]+$ ]] && (( view_jwt_secret_size >= 32 )) || fail
+    (umask 077; printf '%s' "$view_jwt_secret" > "$view_jwt_secret_target")
+    chown "$ssh_uid:$ssh_gid" "$view_jwt_secret_target"
+    chmod 0400 "$view_jwt_secret_target"
+else
+    fail
+fi
+export HIPPO_QUARANTINE_VIEW_JWT_SECRET_FILE="$view_jwt_secret_target"
+unset HIPPO_QUARANTINE_VIEW_JWT_SECRET view_jwt_secret view_jwt_secret_file view_jwt_secret_size
+
 mark_stage launch
 sg "$SSH_USER" -c "cd '$home_dir' && exec /opt/go_build_hippopotamus_cmd_admin --admin-password \"\$ADMIN_PASSWORD\" --listen \"\${HIPPO_ADMIN_ADDR:-0.0.0.0:8081}\"" &
 

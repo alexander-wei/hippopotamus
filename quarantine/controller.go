@@ -99,14 +99,23 @@ func (this *Controller) GetQuarantines(c *gin.Context) {
 }
 
 func (this *Controller) GetQuarantine(c *gin.Context) {
-	quarantine := new(QuarantineModel)
+	var uri struct {
+		ID uint `uri:"id" binding:"required,gt=0"`
+	}
+	if err := c.ShouldBindUri(&uri); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid quarantine ID"})
+		return
+	}
 
-	func() {
-		if err := c.ShouldBindUri(quarantine); err != nil {
-			panic(err)
+	quarantine := new(QuarantineModel)
+	if err := this.Db.First(quarantine, uri.ID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "quarantine not found"})
+			return
 		}
-	}()
-	this.Db.Find(&quarantine)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load quarantine"})
+		return
+	}
 	c.JSON(http.StatusOK, quarantine)
 }
 

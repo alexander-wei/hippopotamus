@@ -30,55 +30,59 @@ type Poller struct {
 	util.Session
 }
 
-func NewPoller(controller Controller, session util.Session) *Poller {
+func NewPoller(controller Controller, session util.Session, viewJWTSigningKey []byte) *Poller {
 	return NewPollerWithPortRange(controller, session, ListenPortRange{
 		Start: defaultListenPortStart,
 		End:   defaultListenPortEnd,
-	})
+	}, viewJWTSigningKey)
 }
 
 // NewPollerWithPortRange creates a poller using the provided inclusive port range.
-func NewPollerWithPortRange(controller Controller, session util.Session, ports ListenPortRange) *Poller {
-	app := newApplicationRouter(controller, session)
+func NewPollerWithPortRange(controller Controller, session util.Session, ports ListenPortRange, viewJWTSigningKey []byte) *Poller {
+	app := newApplicationRouter(controller, session, viewJWTSigningKey)
 	server := &http.Server{Handler: app}
 	return &Poller{Attempts: 0, App: app, Server: server, Session: session, ports: ports}
 }
 
 // NewApplicationRouter returns the quarantine application router without
 // starting a listener. It can be embedded in processes that own their server.
-func NewApplicationRouter(session util.Session) *gin.Engine {
-	return newApplicationRouter(Controller{Session: session}, session)
+func NewApplicationRouter(session util.Session, viewJWTSigningKey []byte) *gin.Engine {
+	return newApplicationRouter(Controller{Session: session}, session, viewJWTSigningKey)
 }
 
-func newApplicationRouter(controller Controller, session util.Session) *gin.Engine {
+func newApplicationRouter(controller Controller, session util.Session, viewJWTSigningKey []byte) *gin.Engine {
 	app := gin.Default()
-	protection := security.NewProtection(security.DefaultConfig())
+	totpProtection := security.NewProtection(security.DefaultConfig())
+	viewJWTProtection := security.NewProtection(security.DefaultConfig())
+	tokenProtection := security.NewProtection(security.DefaultConfig())
 	secure := app.Group("/secure", noStore())
-	ipProtected := secure.Group("", protection.Middleware(), users.TotpMiddleware(session.Db))
+	totpProtected := secure.Group("", totpProtection.Middleware(), users.TotpMiddleware(session.Db))
+	viewJWTProtected := secure.Group("", viewJWTProtection.Middleware(), quarantineViewJWTMiddleware(viewJWTSigningKey))
 	// Release PIN attempts key by the quarantined target's stable session UUID,
 	// not the source client IP or the secret PIN itself.
-	releasePINProtected := secure.Group("", protection.MiddlewareWithKey(func(c *gin.Context) string {
+	releasePINProtected := secure.Group("", totpProtection.MiddlewareWithKey(func(c *gin.Context) string {
 		return "quarantine-release-session:" + strings.ToLower(c.Param("uuid"))
 	}), users.TotpMiddleware(session.Db))
+	app.POST("/api/quarantine-view/token", noStore(), tokenProtection.Middleware(), issueQuarantineViewToken(session, viewJWTSigningKey))
 
-	ipProtected.POST("/matches", controller.CreateMatch)
-	ipProtected.GET("/matches", controller.GetMatches)
+	totpProtected.POST("/matches", controller.CreateMatch)
+	viewJWTProtected.GET("/matches", controller.GetMatches)
 
-	ipProtected.GET("/quarantines/:id", controller.GetQuarantine)
-	ipProtected.GET("/quarantines", controller.GetQuarantines)
+	viewJWTProtected.GET("/quarantines/:id", controller.GetQuarantine)
+	viewJWTProtected.GET("/quarantines", controller.GetQuarantines)
 
-	ipProtected.GET("/sessions/:uuid", controller.GetSession)
+	viewJWTProtected.GET("/sessions/:uuid", controller.GetSession)
 	app.GET("/sessions/:uuid/release", controller.ReleaseSessionFlow)
-	releasePINProtected.POST("/sessions/:uuid/release/details", controller.ReleaseSessionDetails)
+	viewJWTProtected.POST("/sessions/:uuid/release/details", controller.ReleaseSessionDetails)
 	releasePINProtected.GET("/sessions/:uuid/allow", controller.AllowSession)
 	releasePINProtected.POST("/sessions/:uuid/reject", controller.RejectSession)
 
-	ipProtected.GET("/health", func(c *gin.Context) {
+	totpProtected.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "OK")
 	}) //}
 
 	userC := users.Controller{Session: session}
-	ipProtected.GET("", userC.SecureRoute)
+	totpProtected.GET("", userC.SecureRoute)
 
 	return app
 }

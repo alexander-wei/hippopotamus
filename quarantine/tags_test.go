@@ -14,6 +14,7 @@ import (
 
 	util "hippopotamus"
 	"hippopotamus/common"
+	"hippopotamus/internal/viewjwt"
 	"hippopotamus/users"
 
 	"github.com/gin-gonic/gin"
@@ -77,16 +78,17 @@ func TestTagsPersistAcrossCMSModelsAndAppearInAPIJSON(t *testing.T) {
 		}
 	}
 
-	// Act and assert each authenticated API response.
-	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	code, err := totp.GenerateCode(totpSecret, time.Now())
+	// Act and assert each view-JWT-authenticated API response.
+	const viewJWTSigningKey = "a-stable-signing-secret-with-at-least-32-bytes"
+	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, []byte(viewJWTSigningKey))
+	viewToken, _, err := viewjwt.Issue([]byte(viewJWTSigningKey), "alice", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range []string{"/secure/matches", "/secure/sessions/" + sessionUUID, "/secure/quarantines"} {
 		response := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, target, nil)
-		request.Header.Set("X-TOTP-Passcode", code)
+		request.AddCookie(&http.Cookie{Name: viewjwt.CookieName, Value: viewToken})
 		router.ServeHTTP(response, request)
 		if response.Code != http.StatusOK {
 			t.Fatalf("GET %s status = %d, body = %s", target, response.Code, response.Body.String())
@@ -119,7 +121,8 @@ func TestMatchAPIValidatesAndStoresTags(t *testing.T) {
 	if err := db.Create(&users.UserModel{Name: "alice", Key: users.Key{Secret: totpSecret}, TOTPEnrolled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	const viewJWTSigningKey = "a-stable-signing-secret-with-at-least-32-bytes"
+	router := NewApplicationRouter(util.Session{Db: db, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, []byte(viewJWTSigningKey))
 	code, err := totp.GenerateCode(totpSecret, time.Now())
 	if err != nil {
 		t.Fatal(err)

@@ -26,7 +26,7 @@ type Claims struct {
 // Issue creates a short-lived HS256 quarantine-read token. Its subject is for
 // attribution; all enrolled users receive the same scope.
 func Issue(key []byte, subject string, now time.Time) (string, time.Time, error) {
-	if len(key) < minimumSigningKeyBytes || strings.TrimSpace(string(key)) == "" {
+	if err := validateSigningKey(key); err != nil {
 		return "", time.Time{}, errors.New("quarantine view JWT signing secret is invalid")
 	}
 	if strings.TrimSpace(subject) == "" {

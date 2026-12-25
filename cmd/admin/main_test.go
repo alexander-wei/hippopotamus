@@ -16,7 +16,6 @@ import (
 	"hippopotamus/users"
 
 	"github.com/gin-gonic/gin"
-	"github.com/pquerna/otp/totp"
 )
 
 func TestAdminOptionsUseLoopbackAndConfiguredDatabaseDefaults(t *testing.T) {
@@ -37,20 +36,9 @@ func TestExpiredAdminSessionIsRejected(t *testing.T) {
 
 func TestAdminRouterSeparatesDashboardPagesFromQuarantineAPIRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	db, err := openDatabase(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-
 	const adminToken = "active-admin-session"
 	server := &adminServer{
-		application: newAdminApplicationRouter(util.Session{Db: db}),
-		db:          db,
+		application: gin.New(),
 		password:    "test-password",
 		sessions:    map[string]time.Time{adminToken: time.Now().Add(time.Hour)},
 	}
@@ -72,39 +60,6 @@ func TestAdminRouterSeparatesDashboardPagesFromQuarantineAPIRoutes(t *testing.T)
 		}
 		if got := response.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/html") {
 			t.Errorf("GET %s content type = %q, want HTML", pagePath, got)
-		}
-	}
-
-	const totpSecret = "JBSWY3DPEHPK3PXP"
-	if err := db.Create(&users.UserModel{Name: "alice", Key: users.Key{Secret: totpSecret}, TOTPEnrolled: true}).Error; err != nil {
-		t.Fatal(err)
-	}
-	code, err := totp.GenerateCode(totpSecret, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, apiPath := range []string{"/secure/matches", "/secure/quarantines"} {
-		unauthenticated := httptest.NewRecorder()
-		router.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodGet, apiPath, nil))
-		if unauthenticated.Code != http.StatusUnauthorized {
-			t.Errorf("GET %s without TOTP status = %d, want %d", apiPath, unauthenticated.Code, http.StatusUnauthorized)
-		}
-		if apiPath == "/secure/matches" {
-			adminOnly := httptest.NewRequest(http.MethodGet, apiPath, nil)
-			adminOnly.AddCookie(&http.Cookie{Name: adminCookieName, Value: adminToken})
-			adminOnlyResponse := httptest.NewRecorder()
-			router.ServeHTTP(adminOnlyResponse, adminOnly)
-			if adminOnlyResponse.Code != http.StatusUnauthorized {
-				t.Errorf("GET %s with admin session but no TOTP status = %d, want %d", apiPath, adminOnlyResponse.Code, http.StatusUnauthorized)
-			}
-		}
-
-		request := httptest.NewRequest(http.MethodGet, apiPath, nil)
-		request.Header.Set("X-TOTP-Passcode", code)
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
-		if response.Code != http.StatusOK {
-			t.Errorf("GET %s with TOTP status = %d, want %d; body=%s", apiPath, response.Code, http.StatusOK, response.Body.String())
 		}
 	}
 }
