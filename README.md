@@ -16,6 +16,8 @@ The admin process and each temporary quarantine listener that serves browser rou
 
 Open <http://127.0.0.1:8081> and enter the configured admin password. A successful login sets an HttpOnly, SameSite=Strict session cookie with a 12-hour lifetime. Choose **Log out** to revoke the server-side session; an expired session sends the browser back to login. Management APIs require this session and do not fall back to the public application routes.
 
+The quarantine release viewer requires HTTPS and same-origin browser access to the page and API. Its first authenticator-code prompt exchanges the code for a read-only view JWT in an HttpOnly, Secure, SameSite=Strict cookie with a 12-hour lifetime; JavaScript never receives or stores the token. The cookie authorizes quarantine reads only. Releasing or rejecting a session still requires a separate, fresh authenticator code. View tokens are expiry-only: resetting, revoking, or deleting a TOTP enrollment does not invalidate a token already issued before its 12-hour expiration.
+
 The admin password is supplied as a command-line argument and is never logged. Keep it out of shared shell history and restrict access to process arguments on the host. The service binds to loopback by default. For a reverse proxy, use HTTPS and configure it to set `X-Forwarded-Proto: https` so the session cookie is marked Secure. For direct TLS termination, configure the optional certificate and key described below.
 
 ## Docker SSH deployment
