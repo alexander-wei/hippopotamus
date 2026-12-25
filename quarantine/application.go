@@ -57,13 +57,14 @@ func newApplicationRouter(controller Controller, session util.Session, viewJWTSi
 	tokenProtection := security.NewProtection(security.DefaultConfig())
 	secure := app.Group("/secure", noStore())
 	totpProtected := secure.Group("", totpProtection.Middleware(), users.TotpMiddleware(session.Db))
-	viewJWTProtected := secure.Group("", viewJWTProtection.Middleware(), quarantineViewJWTMiddleware(viewJWTSigningKey))
+	viewJWTProtected := secure.Group("", viewJWTProtection.Middleware(), quarantineViewJWTMiddleware(viewJWTSigningKey, session.Db))
 	// Release PIN attempts key by the quarantined target's stable session UUID,
 	// not the source client IP or the secret PIN itself.
 	releasePINProtected := secure.Group("", totpProtection.MiddlewareWithKey(func(c *gin.Context) string {
 		return "quarantine-release-session:" + strings.ToLower(c.Param("uuid"))
 	}), users.TotpMiddleware(session.Db))
 	app.POST("/api/quarantine-view/token", noStore(), tokenProtection.Middleware(), issueQuarantineViewToken(session, viewJWTSigningKey))
+	app.POST("/api/quarantine-view/token/:uuid", noStore(), tokenProtection.Middleware(), issueQuarantineViewToken(session, viewJWTSigningKey))
 
 	totpProtected.POST("/matches", controller.CreateMatch)
 	viewJWTProtected.GET("/matches", controller.GetMatches)

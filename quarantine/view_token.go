@@ -13,7 +13,9 @@ import (
 	"hippopotamus/users"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
+	"gorm.io/gorm"
 )
 
 const maxViewTokenRequestBody = 4 << 10
@@ -51,33 +53,67 @@ func issueQuarantineViewToken(session util.Session, signingKey []byte) gin.Handl
 			return
 		}
 
-		var enrolledUsers []users.UserModel
-		if err := session.Db.Where("totp_enrolled = ?", true).Find(&enrolledUsers).Error; err != nil {
+		matchedUser, _, valid, err := matchEnrolledUser(session.Db, code, time.Now().UTC())
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not verify the authenticator code."})
 			return
 		}
-		var matchedUser *users.UserModel
-		matches := 0
-		for i := range enrolledUsers {
-			if totp.Validate(code, enrolledUsers[i].Key.Secret) {
-				matches++
-				matchedUser = &enrolledUsers[i]
-			}
-		}
-		if matches != 1 || matchedUser == nil {
+		if !valid || matchedUser == nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid authenticator code."})
 			return
 		}
 
-		token, expiresAt, err := viewjwt.Issue(signingKey, matchedUser.Name, time.Now())
+		if len(signingKey) == 0 {
+			c.Header("X-Quarantine-View-Auth", "totp")
+			c.SetCookieData(&http.Cookie{Name: viewjwt.CookieName, Value: "", Path: "/", Expires: time.Unix(1, 0), MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+			c.Status(http.StatusNoContent)
+			return
+		}
+
+		now := time.Now().UTC()
+		c.Header("X-Quarantine-View-Auth", "jwt")
+		token, expiresAt, err := viewjwt.Issue(signingKey, matchedUser.Name, now)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not issue quarantine-view authorization."})
 			return
 		}
-		c.SetCookieData(&http.Cookie{
-			Name: viewjwt.CookieName, Value: token, Path: "/", Expires: expiresAt,
-			MaxAge: int(viewjwt.TokenLifetime / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
-		})
+		c.SetCookieData(&http.Cookie{Name: viewjwt.CookieName, Value: token, Path: "/", Expires: expiresAt, MaxAge: int(viewjwt.TokenLifetime / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 		c.Status(http.StatusNoContent)
 	}
+}
+
+func matchEnrolledUser(db *gorm.DB, code string, now time.Time) (*users.UserModel, int64, bool, error) {
+	var enrolledUsers []users.UserModel
+	if err := db.Where("totp_enrolled = ?", true).Find(&enrolledUsers).Error; err != nil {
+		return nil, 0, false, err
+	}
+	var matchedUser *users.UserModel
+	var matchedStep int64
+	matches := 0
+	for i := range enrolledUsers {
+		step, ok := matchingTOTPTimeStep(code, enrolledUsers[i].Key.Secret, now)
+		if ok {
+			matches++
+			matchedUser = &enrolledUsers[i]
+			matchedStep = step
+		}
+	}
+	return matchedUser, matchedStep, matches == 1, nil
+}
+
+func matchingTOTPTimeStep(code, secret string, now time.Time) (int64, bool) {
+	currentStep := now.Unix() / 30
+	var matchedStep int64
+	matches := 0
+	for _, step := range []int64{currentStep, currentStep - 1, currentStep + 1} {
+		if step < 0 {
+			continue
+		}
+		valid, err := totp.ValidateCustom(code, secret, time.Unix(step*30+15, 0).UTC(), totp.ValidateOpts{Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+		if err == nil && valid {
+			matches++
+			matchedStep = step
+		}
+	}
+	return matchedStep, matches == 1
 }
