@@ -114,6 +114,11 @@ func parseConfig(reader io.Reader) (filePaths, error) {
 			return filePaths{}, fmt.Errorf("line %d: expected key=value", lineNumber)
 		}
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		// The JWT loader consumes this path-only setting when its environment
+		// sources are absent; it does not affect TLS path resolution.
+		if key == "quarantine_view_jwt_secret_file" {
+			continue
+		}
 		if value == "" {
 			return filePaths{}, fmt.Errorf("line %d: %s must not be empty", lineNumber, key)
 		}
@@ -129,7 +134,7 @@ func parseConfig(reader io.Reader) (filePaths, error) {
 			}
 			paths.keyFile = value
 		default:
-			return filePaths{}, fmt.Errorf("line %d: unsupported setting %q (supported: tls_cert_file, tls_key_file)", lineNumber, key)
+			return filePaths{}, fmt.Errorf("line %d: unsupported setting %q (supported: tls_cert_file, tls_key_file, quarantine_view_jwt_secret_file)", lineNumber, key)
 		}
 	}
 	if err := scanner.Err(); err != nil {
