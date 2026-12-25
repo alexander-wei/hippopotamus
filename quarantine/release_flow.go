@@ -214,6 +214,44 @@ const releaseSessionPage = `<!doctype html>
         matchRuleDetails.append(list);
       }
 
+      function showSessionDetails(session) {
+        authCode.value = "";
+        document.getElementById("session-uuid").textContent = session.uuid;
+        const command = session.command || "";
+        details.value = command;
+        renderMatchRules(session.matched_rules);
+        dialogCommand.textContent = command;
+        enlargeCommand.disabled = !command;
+        document.getElementById("command-status").textContent = command ? "Recorded command loaded." : "No command is recorded for this session.";
+        sessionStep.classList.add("d-none");
+        releaseStep.classList.remove("d-none");
+        message.className = "alert d-none";
+        codeInput.focus();
+      }
+
+      async function checkExistingViewCookie() {
+        try {
+          const response = await fetch(detailsEndpoint, {
+            method: "POST",
+            cache: "no-store",
+            credentials: "same-origin"
+          });
+          if (response.status === 401) {
+            sessionStep.classList.remove("d-none");
+            authCode.focus();
+            return;
+          }
+          if (!response.ok) {
+            throw new Error("Session details could not be loaded. The session may no longer be quarantined.");
+          }
+          showSessionDetails(await response.json());
+        } catch (error) {
+          sessionStep.classList.remove("d-none");
+          showError(error.message || "Could not check existing view authorization. Authenticate with TOTP or reload.");
+          authCode.focus();
+        }
+      }
+
       enlargeCommand.addEventListener("click", () => {
         dialogCommand.textContent = details.value;
         commandDialog.showModal();
@@ -263,19 +301,7 @@ const releaseSessionPage = `<!doctype html>
           if (!response.ok) {
             throw new Error("Session details could not be loaded. The session may no longer be quarantined.");
           }
-          const session = await response.json();
-          authCode.value = "";
-          document.getElementById("session-uuid").textContent = session.uuid;
-          const command = session.command || "";
-          details.value = command;
-          renderMatchRules(session.matched_rules);
-          dialogCommand.textContent = command;
-          enlargeCommand.disabled = !command;
-          document.getElementById("command-status").textContent = command ? "Recorded command loaded." : "No command is recorded for this session.";
-          sessionStep.classList.add("d-none");
-          releaseStep.classList.remove("d-none");
-          message.className = "alert d-none";
-          codeInput.focus();
+          showSessionDetails(await response.json());
         } catch (error) {
           showError(error.message || "The request failed. Please try again.");
           authCode.value = "";
@@ -349,15 +375,17 @@ const releaseSessionPage = `<!doctype html>
           rejectButton.disabled = false;
         }
       });
+
+      checkExistingViewCookie();
     });
   </script>
 </head>
 <body>
   <main class="container py-4 py-md-5"><div class="row justify-content-center"><div class="col-12 col-md-9 col-lg-7">
     <h1 class="h2 mb-3">Release quarantined session</h1>
-    <p class="text-body-secondary">Authenticate with an enrolled authenticator to view session details. A second code is required to release the session.</p>
+    <p class="text-body-secondary">An existing view authorization may load session details without another code. Otherwise, authenticate with an enrolled authenticator. A second code is required to release the session.</p>
     <div id="message" class="alert d-none" role="status" aria-live="polite"></div>
-    <section id="session-step">
+    <section id="session-step" class="d-none">
       <form id="auth-form" class="card card-body">
         <label for="auth-code" class="form-label">Authenticator code</label>
         <input id="auth-code" name="auth-code" class="form-control mb-3" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-describedby="auth-code-help">

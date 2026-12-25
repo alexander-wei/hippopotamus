@@ -40,6 +40,7 @@ func TestReleasePageCommandViewerIsResponsiveAndAccessible(t *testing.T) {
 		`commandDialog.showModal();`,
 		`commandDialog.addEventListener("close", () => enlargeCommand.focus());`,
 		`details.value = command;`,
+		`checkExistingViewCookie();`,
 	} {
 		if !strings.Contains(releaseSessionPage, feature) {
 			t.Errorf("release page is missing command-viewer feature %q", feature)
