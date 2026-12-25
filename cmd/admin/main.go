@@ -34,6 +34,7 @@ import (
 	"hippopotamus/common"
 	"hippopotamus/execenv"
 	"hippopotamus/internal/tlsconfig"
+	"hippopotamus/internal/viewjwt"
 	"hippopotamus/quarantine"
 	"hippopotamus/security"
 	"hippopotamus/users"
@@ -66,6 +67,7 @@ type adminServer struct {
 	db                      *gorm.DB
 	listenerAddr            net.Addr
 	password                string
+	viewJWTSigningKey       []byte
 	sessionExportBufferSize int
 	sessionsMu              sync.Mutex
 	sessions                map[string]time.Time
@@ -123,6 +125,10 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	viewJWTSigningKey, err := viewjwt.LoadSigningKey()
+	if err != nil {
+		return fmt.Errorf("configure quarantine view JWT signing key: %w", err)
+	}
 	tlsConfig, err := tlsconfig.Load()
 	if err != nil {
 		return fmt.Errorf("configure HTTPS: %w", err)
@@ -146,7 +152,7 @@ func run(args []string) error {
 	slog.Default().Debug("Hippopotamus version", "version", util.Version)
 	session := util.Session{Db: db, Logger: slog.Default()}
 	application := newAdminApplicationRouter(session)
-	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, listenerAddr: listener.Addr(), password: options.adminPassword, sessionExportBufferSize: options.sessionExportBufferSize}
+	server := &adminServer{application: application, enrollment: newEnrollmentRouter(session), db: db, listenerAddr: listener.Addr(), password: options.adminPassword, viewJWTSigningKey: viewJWTSigningKey, sessionExportBufferSize: options.sessionExportBufferSize}
 	router := server.router()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
